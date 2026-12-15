@@ -1,0 +1,24 @@
+services:
+  bot:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: company-assistant-bot
+    restart: unless-stopped
+    stop_grace_period: 20s
+    env_file:
+      - .env
+    environment:
+      # Always write SQLite and rolling backups inside the persistent /data volume.
+      DATABASE_PATH: /data/assistant.sqlite3
+      BACKUP_DIR: /data/backups
+      BACKUP_INTERVAL_HOURS: "24"
+      BACKUP_RETENTION_COUNT: "7"
+    volumes:
+      - bot_data:/data
+    # No ports required: the bot communicates via outbound HTTPS long polling only.
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  bot_data:

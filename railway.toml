@@ -1,0 +1,17 @@
+# Railway deployment configuration for Telegram Company Assistant Bot
+# - Builds from the root Dockerfile (runtime-only slim Python 3.12 image)
+# - Single long-polling worker (numReplicas = 1) with no public domain or HTTP healthcheck
+# - Zero-overlap deploys prevent Telegram getUpdates Conflict errors and SQLite lock contention
+# - 20s draining window allows clean SIGTERM shutdown + SQLite WAL checkpoint on /data
+# - Attach a Railway Volume mounted at /data in your Railway service settings
+
+[build]
+builder = "DOCKERFILE"
+dockerfilePath = "Dockerfile"
+
+[deploy]
+numReplicas = 1
+restartPolicyType = "ON_FAILURE"
+restartPolicyMaxRetries = 10
+overlapSeconds = 0
+drainingSeconds = 20
