@@ -232,35 +232,32 @@ def build_bot_commands() -> list[BotCommand]:
 
 
 def build_help_text(bot_username: str | None = None) -> str:
-    """Render HTML-formatted help directly from COMMAND_REGISTRY so help never drifts."""
+    """Render clean, categorized HTML help directly from COMMAND_REGISTRY so help never drifts."""
     mention = f"@{html.escape(bot_username)}" if bot_username else "@BotUsername"
-    lines: list[str] = [
-        "<b>Company Assistant — Commands &amp; Usage</b>",
-        "",
-    ]
+    sections: list[str] = ["<b>📖 Company Assistant — Commands</b>"]
 
-    categories = ("Tasks", "Links & Search", "Reminders", "Team & Info")
-    for category in categories:
-        lines.append(f"<b>{html.escape(category)}</b>")
-        for spec in COMMAND_REGISTRY:
-            if spec.category == category:
-                lines.append(
-                    f"• <code>{html.escape(spec.usage)}</code> — {html.escape(spec.description)}"
-                )
-        lines.append("")
+    categories = (
+        ("📌 Tasks", "Tasks"),
+        ("🔗 Links & Search", "Links & Search"),
+        ("🔔 Reminders", "Reminders"),
+        ("👥 Team & Info", "Team & Info"),
+    )
+    for label, category in categories:
+        entries = [
+            f"• <code>{html.escape(spec.usage)}</code>\n  <i>{html.escape(spec.description)}</i>"
+            for spec in COMMAND_REGISTRY
+            if spec.category == category
+        ]
+        if entries:
+            sections.append(f"<b>{label}</b>\n<blockquote>" + "\n".join(entries) + "</blockquote>")
 
-    lines.extend(
+    tips = "\n".join(
         [
-            "<b>Tips for Group Use</b>",
-            f"• If multiple bots are in the group, address commands explicitly, e.g. <code>/task{mention} Review spec</code>.",
-            f"• Reply to any message with <code>/task{mention}</code> to turn it into a task, <code>/assign 1</code> to assign to its author, or <code>/link Title</code> to save its URL.",
-            "• New team members should run <code>/whoami</code> once so they can be assigned by name or button.",
-            "",
-            "<b>Permissions</b>",
-            "• Any member in this group can create tasks/links and view lists or search.",
-            "• Task creator or admin: assign, edit, set deadline/priority, delete.",
-            "• Creator, assignee, or admin: start, complete, reopen, set reminder.",
-            "• Reminder/link creator or admin: cancel reminder / delete link.",
+            f"• Multi-bot group tip: use <code>/todo{mention} ...</code> or pick from the <code>/</code> menu.",
+            f"• Reply to any message with <code>/todo{mention}</code>, <code>/assign 1</code>, or <code>/addlink Title</code>.",
+            "• New members: run <code>/whoami</code> once so tasks can be assigned to you.",
+            "• Permissions: creator/admin manages tasks &amp; links; assignee can start, complete, reopen, and set reminders.",
         ]
     )
-    return "\n".join(lines)
+    sections.append(f"<b>💡 Quick Tips</b>\n<blockquote>{tips}</blockquote>")
+    return "\n\n".join(sections)
