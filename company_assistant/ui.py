@@ -319,17 +319,47 @@ def format_task_list(
     now_ts: int,
     *,
     empty_message: str,
+    kind: str = "tasks",
 ) -> str:
     if page_result.total == 0:
         return f"<b>{esc(title)}</b>\n\n<blockquote>{esc(empty_message)}</blockquote>"
 
-    header = (
-        f"<b>{esc(title)}</b>\n"
-        f"{page_result.total} total · Page {page_result.page}/{page_result.total_pages}"
+    is_archive = kind == "archive"
+    count_word = "completed" if is_archive else "total"
+    page_meta = (
+        f"{page_result.total} {count_word} · Page {page_result.page}/{page_result.total_pages}"
+        if page_result.total_pages > 1
+        else f"{page_result.total} {count_word}"
     )
+    header = f"<b>{esc(title)}</b>\n{page_meta}"
+
     entries: list[str] = []
     for task in page_result.items:
         icon = _STATUS_ICONS[task.status]
+        short_title = truncate_plain(task.title, 65)
+
+        if is_archive:
+            if task.completed_at_utc is not None:
+                comp_time = tg_time(task.completed_at_utc, settings, short=True, fmt="DT")
+                if task.completed_by is not None:
+                    who = esc(
+                        format_member_plain(
+                            page_result.members.get(task.completed_by), task.completed_by
+                        )
+                    )
+                    meta_line = f"Completed {comp_time} by {who}"
+                else:
+                    meta_line = f"Completed {comp_time}"
+            elif task.assigned_to is not None:
+                who = esc(
+                    format_member_plain(page_result.members.get(task.assigned_to), task.assigned_to)
+                )
+                meta_line = f"Assigned to {who}"
+            else:
+                meta_line = "Completed"
+            entries.append(f"{icon} <b>{task.id}.</b> {esc(short_title)}\n    {meta_line}")
+            continue
+
         prio = _PRIORITY_BADGES[task.priority]
         overdue = (
             " · ⚠️ Overdue"
@@ -338,7 +368,6 @@ def format_task_list(
             and task.due_at_utc < now_ts
             else ""
         )
-        short_title = truncate_plain(task.title, 65)
 
         meta: list[str] = []
         if task.assigned_to is not None:
@@ -356,7 +385,11 @@ def format_task_list(
             f"{icon} <b>#{task.id}</b> {esc(short_title)}{prio}{overdue}\n    {' · '.join(meta)}"
         )
 
-    footer = "<i>Tap a task # below to open · /done &lt;id&gt; to archive</i>"
+    footer = (
+        "<i>Use /reopen &lt;id&gt; to restore a task to /tasks</i>"
+        if is_archive
+        else "<i>Tap a task # below to open · /done &lt;id&gt; to archive</i>"
+    )
     return f"{header}\n\n{_wrap_blockquote(entries)}\n\n{footer}"
 
 
@@ -387,7 +420,7 @@ def task_list_keyboard(
     actor_user_id: int,
 ) -> InlineKeyboardMarkup | None:
     rows: list[list[InlineKeyboardButton]] = []
-    if page_result.items:
+    if page_result.items and kind != "archive":
         detail_row: list[InlineKeyboardButton] = []
         for task in page_result.items:
             detail_row.append(

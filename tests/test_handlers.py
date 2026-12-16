@@ -467,10 +467,14 @@ async def test_todo_archive_sequential_addlink_removelink_and_code_entity(
     active_text = harness.request.last_message()["text"]
     assert "#2" in active_text and "#1" not in active_text
 
-    # /archive shows completed Task #1, NOT active Task #2
+    # /archive shows completed Task 1 without # prefix or buttons, NOT active Task #2
     await harness.send_command("/archive", user_id=BOSS_ID)
-    arch_text = harness.request.last_message()["text"]
-    assert "#1" in arch_text and "Build referral page" in arch_text and "#2" not in arch_text
+    arch_msg = harness.request.last_message()
+    arch_text = arch_msg["text"]
+    assert "<b>1.</b>" in arch_text and "Build referral page" in arch_text
+    assert "#1" not in arch_text and "Write release notes" not in arch_text
+    assert "Completed " in arch_text and "/reopen" in arch_text
+    assert "reply_markup" not in arch_msg or arch_msg["reply_markup"] is None
 
     # 2. /addlink appends to bottom in numbered sequence 1, 2, 3
     await harness.send_command("/addlink First https://first.example.com", user_id=BOSS_ID)

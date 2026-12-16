@@ -115,7 +115,9 @@ async def _send_task_board(
         return
 
     now_ts = to_epoch(services.clock())
-    text = format_task_list(title, result, services.settings, now_ts, empty_message=empty_message)
+    text = format_task_list(
+        title, result, services.settings, now_ts, empty_message=empty_message, kind=kind
+    )
     kb = task_list_keyboard(kind, result, actor.user_id)
     await reply_html(msg, text, reply_markup=kb)
 
@@ -136,7 +138,7 @@ async def cmd_archive(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         update,
         context,
         kind="archive",
-        title="Completed Tasks (Archive)",
+        title="Task Archive",
         empty_message="No completed tasks in archive yet. Use /done <id> to archive a finished task.",
         completed_only=True,
     )

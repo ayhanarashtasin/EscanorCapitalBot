@@ -212,6 +212,8 @@ class TaskService:
                 user_ids.add(t.assigned_to)
             if t.created_by is not None:
                 user_ids.add(t.created_by)
+            if t.completed_by is not None:
+                user_ids.add(t.completed_by)
         member_map = await self._members.get_members_by_ids(chat_id, user_ids)
         return PageResult(
             items=items,

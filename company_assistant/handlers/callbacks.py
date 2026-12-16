@@ -399,11 +399,12 @@ async def _handle_pagination_callback(
         await _safe_edit(
             query,
             format_task_list(
-                "Completed Tasks (Archive)",
+                "Task Archive",
                 res,
                 services.settings,
                 now_ts,
                 empty_message="No completed tasks in archive yet.",
+                kind="archive",
             ),
             reply_markup=task_list_keyboard("archive", res, owner_id),
         )
