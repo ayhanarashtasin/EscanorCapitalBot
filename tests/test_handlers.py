@@ -516,3 +516,51 @@ async def test_todo_archive_sequential_addlink_removelink_and_code_entity(
         auto_command_entity=False,
     )
     assert str(ALICE_ID) in harness.request.last_message()["text"]
+
+    # 4. Standalone quick reminders: /remindme & /remind with d/h/m compound durations + reply mode
+    await harness.send_command("/remindme", user_id=ALICE_ID, first_name="Alice", username="alice")
+    assert "Supported" in harness.request.last_message()["text"]
+
+    tasks_before = (await harness.services.task_service.list_board(ALLOWED_CHAT_ID)).total
+    await harness.send_command(
+        "/remindme 1h30m Check London open",
+        user_id=ALICE_ID,
+        first_name="Alice",
+        username="alice",
+        thread_id=42,
+    )
+    r_msg1 = harness.request.last_message()
+    assert "Check London open" in r_msg1["text"] and r_msg1["message_thread_id"] == 42
+
+    await harness.send_command(
+        "/remind 2d4h Quarterly rebalance",
+        user_id=ALICE_ID,
+        first_name="Alice",
+        username="alice",
+    )
+    assert "Quarterly rebalance" in harness.request.last_message()["text"]
+
+    # Reply-to-message with `/remindme 45m`
+    await harness.send_command(
+        "/remindme 45m",
+        user_id=ALICE_ID,
+        first_name="Alice",
+        username="alice",
+        reply_to={
+            "message_id": 2099,
+            "date": int(harness.clock().timestamp()),
+            "chat": {"id": ALLOWED_CHAT_ID, "type": "supergroup"},
+            "from": {"id": BOB_ID, "is_bot": False, "first_name": "Bob"},
+            "text": "Push server patch",
+        },
+    )
+    assert "Push server patch" in harness.request.last_message()["text"]
+
+    # Standalone reminders do NOT create extra tasks in /tasks
+    tasks_after = (await harness.services.task_service.list_board(ALLOWED_CHAT_ID)).total
+    assert tasks_after == tasks_before
+
+    # /reminders shows quick reminders cleanly
+    await harness.send_command("/reminders", user_id=ALICE_ID, first_name="Alice", username="alice")
+    rems_text = harness.request.last_message()["text"]
+    assert "Check London open" in rems_text and "Quarterly rebalance" in rems_text

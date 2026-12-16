@@ -661,7 +661,7 @@ def format_reminders_list(
         return (
             f"<b>Upcoming Reminders</b>\n{scope_note}\n\n"
             "<blockquote>No pending reminders.\n"
-            "Schedule one with <code>/remind &lt;task_id&gt; in 30m</code>.</blockquote>"
+            "Try <code>/remindme 1h30m Check chart</code> or <code>/remind &lt;task_id&gt; 1h30m</code>.</blockquote>"
         )
     header = (
         f"<b>Upcoming Reminders</b>\n"
@@ -670,12 +670,13 @@ def format_reminders_list(
     entries: list[str] = []
     for rem, task in page_result.items:
         when_html = tg_time(rem.due_at_utc, settings)
-        task_label = (
-            f"Task #{rem.task_id}: {esc(truncate_plain(task.title, 55))}"
-            if task
-            else f"Task #{rem.task_id}"
-        )
-        entries.append(f"<b>Reminder #{rem.id}</b> — {when_html}\n    {task_label}")
+        if rem.task_id is None:
+            item_label = esc(truncate_plain(rem.note or "Reminder", 60))
+        elif task is not None:
+            item_label = f"Task #{rem.task_id}: {esc(truncate_plain(task.title, 55))}"
+        else:
+            item_label = f"Task #{rem.task_id}"
+        entries.append(f"<b>Reminder #{rem.id}</b> — {when_html}\n    {item_label}")
     footer = "<i>Use /cancelreminder &lt;id&gt; to cancel</i>"
     return f"{header}\n\n{_wrap_blockquote(entries)}\n\n{footer}"
 

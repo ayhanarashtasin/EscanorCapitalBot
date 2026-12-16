@@ -11,6 +11,7 @@ def _row_to_reminder(row: aiosqlite.Row) -> Reminder:
         id=row["id"],
         chat_id=row["chat_id"],
         task_id=row["task_id"],
+        note=row["note"],
         created_by=row["created_by"],
         thread_id=row["thread_id"],
         due_at_utc=row["due_at_utc"],
@@ -37,7 +38,8 @@ class ReminderRepository:
         self,
         *,
         chat_id: int,
-        task_id: int,
+        task_id: int | None = None,
+        note: str | None = None,
         created_by: int,
         due_at_utc: int,
         now_ts: int,
@@ -46,6 +48,9 @@ class ReminderRepository:
         max_per_user: int = 50,
         operation_key: str | None = None,
     ) -> tuple[Reminder, bool]:
+        if task_id is None and (note is None or not note.strip()):
+            raise ValueError("Reminder requires either task_id or non-empty note.")
+
         async with self._db.transaction() as conn:
             if operation_key is not None:
                 claimed, existing_id = await self._db.claim_operation_key(
@@ -60,17 +65,18 @@ class ReminderRepository:
                     if row is not None:
                         return _row_to_reminder(row), False
 
-            task_cnt_cur = await conn.execute(
-                """
-                SELECT COUNT(*) AS c FROM reminders
-                WHERE chat_id = ? AND task_id = ? AND status IN ('PENDING', 'SENDING')
-                """,
-                (chat_id, task_id),
-            )
-            if int((await task_cnt_cur.fetchone())["c"]) >= max_per_task:
-                raise ReminderLimitError(
-                    f"Task #{task_id} already has the maximum of {max_per_task} pending reminders."
+            if task_id is not None:
+                task_cnt_cur = await conn.execute(
+                    """
+                    SELECT COUNT(*) AS c FROM reminders
+                    WHERE chat_id = ? AND task_id = ? AND status IN ('PENDING', 'SENDING')
+                    """,
+                    (chat_id, task_id),
                 )
+                if int((await task_cnt_cur.fetchone())["c"]) >= max_per_task:
+                    raise ReminderLimitError(
+                        f"Task #{task_id} already has the maximum of {max_per_task} pending reminders."
+                    )
 
             user_cnt_cur = await conn.execute(
                 """
@@ -88,17 +94,20 @@ class ReminderRepository:
             cur = await conn.execute(
                 """
                 INSERT INTO reminders (
-                    chat_id, task_id, created_by, thread_id, due_at_utc,
+                    chat_id, task_id, note, created_by, thread_id, due_at_utc,
                     status, attempts, next_attempt_at_utc, claim_expires_at_utc, created_at_utc
-                ) VALUES (?, ?, ?, ?, ?, 'PENDING', 0, ?, NULL, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, 'PENDING', 0, ?, NULL, ?)
                 """,
-                (chat_id, task_id, created_by, thread_id, due_at_utc, due_at_utc, now_ts),
+                (chat_id, task_id, note, created_by, thread_id, due_at_utc, due_at_utc, now_ts),
             )
             reminder_id = int(cur.lastrowid)
             if operation_key is not None:
                 await self._db.set_operation_result(
                     conn, chat_id=chat_id, operation_key=operation_key, result_object_id=reminder_id
                 )
+            audit_meta = (
+                f'{{"task_id":{task_id}}}' if task_id is not None else '{"standalone":true}'
+            )
             await self._db.record_audit(
                 conn,
                 chat_id=chat_id,
@@ -106,7 +115,7 @@ class ReminderRepository:
                 action="reminder_created",
                 object_type="reminder",
                 object_id=reminder_id,
-                metadata=f'{{"task_id":{task_id}}}',
+                metadata=audit_meta,
                 occurred_at_utc=now_ts,
             )
             row_cur = await conn.execute(

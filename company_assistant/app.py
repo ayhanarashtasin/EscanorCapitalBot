@@ -42,6 +42,7 @@ from company_assistant.handlers.reminders import (
     cmd_cancelreminder,
     cmd_remind,
     cmd_reminders,
+    cmd_remindme,
 )
 from company_assistant.handlers.search import cmd_search
 from company_assistant.handlers.tasks import (
@@ -92,6 +93,7 @@ _COMMAND_HANDLERS = {
     "links": cmd_links,
     "search": cmd_search,
     "remind": cmd_remind,
+    "remindme": cmd_remindme,
     "help": cmd_help,
     "start": cmd_start,
     "whoami": cmd_whoami,

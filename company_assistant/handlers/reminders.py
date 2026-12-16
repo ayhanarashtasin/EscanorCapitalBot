@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from telegram import Update
+from telegram import Message, Update
 from telegram.ext import ContextTypes
 
 from company_assistant.handlers import (
@@ -11,7 +11,7 @@ from company_assistant.handlers import (
     reply_html,
 )
 from company_assistant.services.tasks import TaskError, ValidationError
-from company_assistant.time_utils import TimeParseError
+from company_assistant.time_utils import TimeParseError, split_quick_reminder_args
 from company_assistant.ui import (
     esc,
     format_reminders_list,
@@ -20,33 +20,48 @@ from company_assistant.ui import (
     truncate_plain,
 )
 
+_QUICK_USAGE_HTML = (
+    "🕒 Please provide the time and message for the reminder.\n"
+    "<b>Usage:</b> <code>/remindme 1h30m &lt;message&gt;</code> "
+    "(or <code>/remind 1h30m &lt;message&gt;</code>)\n"
+    "<b>Supported:</b> <code>d</code>, <code>h</code>, <code>m</code> "
+    "(e.g. <code>45m</code>, <code>2h</code>, <code>1d</code>, <code>1h30m</code>, <code>2d4h</code>) · "
+    "<i>Also accepts HH:MM or replying to a message</i>"
+)
 
-async def cmd_remind(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    actor = await guard_command(update, context, is_write=True)
-    if actor is None or update.effective_message is None:
+_COMBINED_USAGE_HTML = (
+    f"{_QUICK_USAGE_HTML}\n"
+    "<b>Task reminder:</b> <code>/remind &lt;task_id&gt; &lt;1h30m | HH:MM | YYYY-MM-DD HH:MM&gt;</code>"
+)
+
+
+async def _handle_quick_reminder(
+    msg: Message,
+    actor,
+    services,
+    raw: str,
+    *,
+    operation_key: str,
+) -> None:
+    parsed = split_quick_reminder_args(raw)
+    if parsed is None:
+        await reply_html(msg, _QUICK_USAGE_HTML)
         return
-    msg = update.effective_message
-    services = get_services(context)
-    raw = extract_command_args(msg)
-    parts = raw.split(maxsplit=1)
-    if len(parts) < 2:
-        await reply_html(
-            msg,
-            "Usage: <code>/remind &lt;task_id&gt; &lt;YYYY-MM-DD HH:MM | HH:MM | in 30m&gt;</code>\n"
-            "Examples:\n"
-            "• <code>/remind 1 2026-12-20 17:00</code>\n"
-            "• <code>/remind 1 18:00</code>\n"
-            "• <code>/remind 1 in 30m</code>",
-        )
+
+    raw_when, note = parsed
+    if not note and msg.reply_to_message is not None:
+        note = (msg.reply_to_message.text or msg.reply_to_message.caption or "").strip()
+
+    if not note:
+        await reply_html(msg, _QUICK_USAGE_HTML)
         return
 
     try:
-        task_id = parse_positive_int(parts[0], "Task ID")
-        reminder, task, created = await services.reminder_service.schedule_reminder(
+        reminder, created = await services.reminder_service.schedule_quick_reminder(
             actor,
-            task_id,
-            parts[1],
-            operation_key=f"upd:{update.update_id}",
+            raw_when,
+            note,
+            operation_key=operation_key,
         )
     except (TaskError, TimeParseError) as exc:
         await reply_html(msg, f"⚠️ {esc(str(exc))}")
@@ -60,11 +75,73 @@ async def cmd_remind(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
     )
     text = (
         f"{heading}\n\n"
-        f"<blockquote>Task #{task.id}: <b>{esc(truncate_plain(task.title, 70))}</b>\n"
+        f"<blockquote><b>{esc(truncate_plain(reminder.note or note, 160))}</b>\n"
         f"When: {when_html}</blockquote>\n\n"
         f"<i>Cancel anytime with /cancelreminder {reminder.id}</i>"
     )
     await reply_html(msg, text)
+
+
+async def cmd_remindme(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    actor = await guard_command(update, context, is_write=True)
+    if actor is None or update.effective_message is None:
+        return
+    msg = update.effective_message
+    services = get_services(context)
+    raw = extract_command_args(msg)
+    if not raw:
+        await reply_html(msg, _QUICK_USAGE_HTML)
+        return
+    await _handle_quick_reminder(msg, actor, services, raw, operation_key=f"upd:{update.update_id}")
+
+
+async def cmd_remind(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    actor = await guard_command(update, context, is_write=True)
+    if actor is None or update.effective_message is None:
+        return
+    msg = update.effective_message
+    services = get_services(context)
+    raw = extract_command_args(msg)
+    parts = raw.split(maxsplit=1)
+    if not parts:
+        await reply_html(msg, _COMBINED_USAGE_HTML)
+        return
+
+    # Plain numeric (or signed numeric) leading token selects task-linked mode;
+    # duration/clock/date leading tokens (1h30m, 2d4h, 45m, 1d, 18:00) use quick mode.
+    first = parts[0]
+    if first.lstrip("+-").isdigit():
+        if len(parts) < 2:
+            await reply_html(msg, _COMBINED_USAGE_HTML)
+            return
+        try:
+            task_id = parse_positive_int(first, "Task ID")
+            reminder, task, created = await services.reminder_service.schedule_reminder(
+                actor,
+                task_id,
+                parts[1],
+                operation_key=f"upd:{update.update_id}",
+            )
+        except (TaskError, TimeParseError) as exc:
+            await reply_html(msg, f"⚠️ {esc(str(exc))}")
+            return
+
+        when_html = tg_time(reminder.due_at_utc, services.settings)
+        heading = (
+            f"✅ <b>Reminder #{reminder.id} scheduled</b>"
+            if created
+            else f"ℹ️ <b>Reminder #{reminder.id} already scheduled</b>"
+        )
+        text = (
+            f"{heading}\n\n"
+            f"<blockquote>Task #{task.id}: <b>{esc(truncate_plain(task.title, 70))}</b>\n"
+            f"When: {when_html}</blockquote>\n\n"
+            f"<i>Cancel anytime with /cancelreminder {reminder.id}</i>"
+        )
+        await reply_html(msg, text)
+        return
+
+    await _handle_quick_reminder(msg, actor, services, raw, operation_key=f"upd:{update.update_id}")
 
 
 async def cmd_reminders(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -104,9 +181,14 @@ async def cmd_cancelreminder(update: Update, context: ContextTypes.DEFAULT_TYPE)
         return
 
     if changed:
+        detail = (
+            f"Task #{reminder.task_id}"
+            if reminder.task_id is not None
+            else esc(truncate_plain(reminder.note or "Standalone reminder", 70))
+        )
         await reply_html(
             msg,
-            f"✅ <b>Reminder #{reminder.id} canceled</b>\n<blockquote>Task #{reminder.task_id}</blockquote>",
+            f"✅ <b>Reminder #{reminder.id} canceled</b>\n<blockquote>{detail}</blockquote>",
         )
     else:
         await reply_html(

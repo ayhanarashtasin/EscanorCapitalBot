@@ -3,6 +3,7 @@ from __future__ import annotations
 import html
 import logging
 import math
+from contextlib import AsyncExitStack
 from dataclasses import dataclass
 from datetime import datetime, time, timedelta
 from typing import Protocol
@@ -43,6 +44,7 @@ logger = logging.getLogger(__name__)
 MAX_REMINDER_ATTEMPTS = 8
 MAX_REMINDERS_PER_TASK = 10
 MAX_REMINDERS_PER_USER = 50
+MAX_REMINDER_NOTE_LEN = 500
 REMINDER_CREATE_LIMIT_PER_MIN = 5
 LEASE_SECONDS = 60
 BATCH_SIZE = 20
@@ -93,13 +95,25 @@ def _format_member_reference(member: Member | None, user_id: int | None) -> str:
 
 def format_reminder_notification(
     reminder: Reminder,
-    task: Task,
+    task: Task | None,
     *,
     assignee: Member | None,
     creator: Member | None,
     settings: Settings,
 ) -> str:
     """Format a concise group reminder with stable reminder ID for traceability."""
+    if task is None:
+        note_text = reminder.note or "Reminder"
+        target_part = (
+            f" · {_format_member_reference(creator, reminder.created_by)}"
+            if reminder.created_by is not None
+            else ""
+        )
+        return (
+            f"⏰ <b>Reminder #{reminder.id}</b>{target_part}\n\n"
+            f"<blockquote><b>{html.escape(note_text)}</b></blockquote>"
+        )
+
     if task.assigned_to is not None:
         target_line = f"Assigned to {_format_member_reference(assignee, task.assigned_to)}"
     elif task.created_by is not None:
@@ -148,6 +162,18 @@ class ReminderService:
     def _now_ts(self) -> int:
         return to_epoch(self._clock())
 
+    def _enforce_create_rate_limit(self, actor: AuthorizedActor) -> None:
+        if not self._rate_limiter.allow(
+            "reminder_create",
+            actor.user_id,
+            limit=REMINDER_CREATE_LIMIT_PER_MIN,
+            window_seconds=60,
+        ):
+            raise ReminderError(
+                f"Rate limit reached: you can create at most {REMINDER_CREATE_LIMIT_PER_MIN} "
+                "reminders per minute. Please wait briefly and try again."
+            )
+
     async def schedule_reminder(
         self,
         actor: AuthorizedActor,
@@ -174,16 +200,7 @@ class ReminderService:
                     f"Task #{task_id} is already completed. Reopen it first if you need a reminder."
                 )
 
-            if not self._rate_limiter.allow(
-                "reminder_create",
-                actor.user_id,
-                limit=REMINDER_CREATE_LIMIT_PER_MIN,
-                window_seconds=60,
-            ):
-                raise ReminderError(
-                    f"Rate limit reached: you can create at most {REMINDER_CREATE_LIMIT_PER_MIN} "
-                    "reminders per minute. Please wait briefly and try again."
-                )
+            self._enforce_create_rate_limit(actor)
 
             thread_id = actor.thread_id if actor.thread_id is not None else task.source_thread_id
             try:
@@ -201,6 +218,45 @@ class ReminderService:
             except ReminderLimitError as exc:
                 raise ReminderError(str(exc)) from exc
             return reminder, task, created
+
+    async def schedule_quick_reminder(
+        self,
+        actor: AuthorizedActor,
+        raw_when: str,
+        raw_note: str,
+        *,
+        operation_key: str | None = None,
+    ) -> tuple[Reminder, bool]:
+        note = raw_note.replace("\r\n", "\n").replace("\r", "\n").strip()
+        if not note:
+            raise ReminderError(
+                "Please provide a reminder message (e.g. /remindme 1h30m Check BTC trade)."
+            )
+        if len(note) > MAX_REMINDER_NOTE_LEN:
+            raise ReminderError(
+                f"Reminder message is too long ({len(note)} characters; maximum is {MAX_REMINDER_NOTE_LEN})."
+            )
+
+        now_dt = self._clock()
+        due_utc = parse_reminder_time(
+            raw_when, now_dt, self._settings.tz, self._settings.timezone_name
+        )
+        self._enforce_create_rate_limit(actor)
+
+        try:
+            return await self._reminders.create_reminder(
+                chat_id=actor.chat_id,
+                task_id=None,
+                note=note,
+                created_by=actor.user_id,
+                due_at_utc=due_utc,
+                now_ts=to_epoch(now_dt),
+                thread_id=actor.thread_id,
+                max_per_user=MAX_REMINDERS_PER_USER,
+                operation_key=operation_key,
+            )
+        except ReminderLimitError as exc:
+            raise ReminderError(str(exc)) from exc
 
     async def list_upcoming(self, actor: AuthorizedActor, *, page: int = 1) -> ReminderPageResult:
         if page < 1:
@@ -227,7 +283,11 @@ class ReminderService:
 
         items: list[tuple[Reminder, Task | None]] = []
         for rem in reminders:
-            task = await self._tasks.get_task(actor.chat_id, rem.task_id)
+            task = (
+                await self._tasks.get_task(actor.chat_id, rem.task_id)
+                if rem.task_id is not None
+                else None
+            )
             items.append((rem, task))
         return ReminderPageResult(items=items, total=total, page=page, total_pages=total_pages)
 
@@ -243,7 +303,9 @@ class ReminderService:
             raise AuthorizationError(
                 f"Only the creator of Reminder #{reminder_id} or an admin can cancel it."
             )
-        async with self._task_service.get_task_lock(reminder.task_id):
+        async with AsyncExitStack() as stack:
+            if reminder.task_id is not None:
+                await stack.enter_async_context(self._task_service.get_task_lock(reminder.task_id))
             updated, changed = await self._reminders.cancel_reminder(
                 chat_id=actor.chat_id,
                 reminder_id=reminder_id,
@@ -299,26 +361,38 @@ class ReminderService:
 
     async def _deliver_single(self, sender: MessageSender, reminder: Reminder) -> str:
         now_ts = self._now_ts()
-        async with self._task_service.get_task_lock(reminder.task_id):
+        async with AsyncExitStack() as stack:
+            if reminder.task_id is not None:
+                await stack.enter_async_context(self._task_service.get_task_lock(reminder.task_id))
+
             # Recheck current reminder & task state immediately before sending.
             fresh_rem = await self._reminders.get_reminder(reminder.chat_id, reminder.id)
             if fresh_rem is None or fresh_rem.status != reminder.status:
                 return "canceled"
 
-            task = await self._tasks.get_task(reminder.chat_id, reminder.task_id)
-            if task is None or task.status == TaskStatus.DONE:
-                await self._reminders.mark_canceled_by_worker(
-                    reminder.id, reason="Task completed or deleted before delivery"
-                )
-                return "canceled"
+            task: Task | None = None
+            if reminder.task_id is not None:
+                task = await self._tasks.get_task(reminder.chat_id, reminder.task_id)
+                if task is None or task.status == TaskStatus.DONE:
+                    await self._reminders.mark_canceled_by_worker(
+                        reminder.id, reason="Task completed or deleted before delivery"
+                    )
+                    return "canceled"
+                user_ids = {uid for uid in (task.assigned_to, task.created_by) if uid is not None}
+            else:
+                user_ids = {reminder.created_by} if reminder.created_by is not None else set()
 
-            user_ids = {uid for uid in (task.assigned_to, task.created_by) if uid is not None}
             member_map = await self._members.get_members_by_ids(reminder.chat_id, user_ids)
+            creator_id = task.created_by if task is not None else reminder.created_by
             text = format_reminder_notification(
                 reminder,
                 task,
-                assignee=member_map.get(task.assigned_to) if task.assigned_to is not None else None,
-                creator=member_map.get(task.created_by) if task.created_by is not None else None,
+                assignee=(
+                    member_map.get(task.assigned_to)
+                    if task is not None and task.assigned_to is not None
+                    else None
+                ),
+                creator=member_map.get(creator_id) if creator_id is not None else None,
                 settings=self._settings,
             )
 

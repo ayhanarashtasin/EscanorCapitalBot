@@ -74,7 +74,7 @@ class Link:
 class Reminder:
     id: int
     chat_id: int
-    task_id: int
+    task_id: int | None
     created_by: int | None
     thread_id: int | None
     due_at_utc: int
@@ -86,6 +86,7 @@ class Reminder:
     sent_at_utc: int | None
     sent_message_id: int | None
     last_error: str | None
+    note: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

@@ -137,7 +137,7 @@ class PrivacyService:
         )
         rem_cur = await conn.execute(
             """
-            SELECT id, task_id, created_by, due_at_utc, status, created_at_utc, sent_at_utc
+            SELECT id, task_id, note, created_by, due_at_utc, status, created_at_utc, sent_at_utc
             FROM reminders
             WHERE chat_id = ? AND created_by = ?
             ORDER BY id ASC
@@ -234,6 +234,15 @@ class PrivacyService:
                 """,
                 (chat_id, user_id),
             )
+            if redact_authored:
+                await conn.execute(
+                    """
+                    UPDATE reminders
+                    SET note = '[Redacted]'
+                    WHERE chat_id = ? AND created_by = ? AND note IS NOT NULL
+                    """,
+                    (chat_id, user_id),
+                )
             c_rem_creator = await conn.execute(
                 "UPDATE reminders SET created_by = NULL WHERE chat_id = ? AND created_by = ?",
                 (chat_id, user_id),

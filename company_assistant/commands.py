@@ -119,10 +119,17 @@ COMMAND_REGISTRY: tuple[CommandSpec, ...] = (
     ),
     CommandSpec(
         "remind",
-        "Schedule a persistent task reminder",
-        "/remind <id> <YYYY-MM-DD HH:MM | HH:MM | in 30m>",
+        "Schedule a task or quick reminder",
+        "/remind <id|1h30m> <when|message>",
         "Reminders",
         mandatory=True,
+    ),
+    CommandSpec(
+        "remindme",
+        "Set a quick reminder (e.g. /remindme 1h30m Check chart)",
+        "/remindme <1h30m|2d|45m> <message> (or reply)",
+        "Reminders",
+        mandatory=False,
     ),
     CommandSpec(
         "help",

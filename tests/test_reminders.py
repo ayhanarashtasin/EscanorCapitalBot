@@ -59,10 +59,20 @@ def test_parse_reminder_time_relative_rollover_and_past_rejection() -> None:
     # 2026-12-15 10:00 UTC == 16:00 Asia/Dhaka
     now_utc = datetime(2026, 12, 15, 10, 0, tzinfo=UTC)
 
-    # Relative
+    # Relative (single, compound, bare without `in`, and `in` prefix)
     assert parse_reminder_time("in 30m", now_utc, dhaka, "Asia/Dhaka") == to_epoch(now_utc) + 1800
+    assert parse_reminder_time("45m", now_utc, dhaka, "Asia/Dhaka") == to_epoch(now_utc) + 2700
     assert parse_reminder_time("in 2h", now_utc, dhaka, "Asia/Dhaka") == to_epoch(now_utc) + 7200
-    assert parse_reminder_time("in 1d", now_utc, dhaka, "Asia/Dhaka") == to_epoch(now_utc) + 86400
+    assert parse_reminder_time("1d", now_utc, dhaka, "Asia/Dhaka") == to_epoch(now_utc) + 86400
+    assert parse_reminder_time("1h30m", now_utc, dhaka, "Asia/Dhaka") == to_epoch(now_utc) + 5400
+    assert (
+        parse_reminder_time("2d4h", now_utc, dhaka, "Asia/Dhaka")
+        == to_epoch(now_utc) + 2 * 86400 + 4 * 3600
+    )
+    with pytest.raises(TimeParseError, match="Duplicate"):
+        parse_reminder_time("1h2h", now_utc, dhaka, "Asia/Dhaka")
+    with pytest.raises(TimeParseError, match="1 minute"):
+        parse_reminder_time("0m", now_utc, dhaka, "Asia/Dhaka")
 
     # Time-only later today (18:00 Dhaka -> 12:00 UTC same day)
     ts_today = parse_reminder_time("18:00", now_utc, dhaka, "Asia/Dhaka")
@@ -248,3 +258,74 @@ async def test_optional_daily_digest_with_fake_time(tmp_path: Path) -> None:
     assert len(sender.sent) == 2
 
     await db.close()
+
+
+async def test_standalone_quick_reminder_delivery_and_001_to_002_migration(
+    tmp_path: Path, fake_clock: FakeClock
+) -> None:
+    db_path = tmp_path / "upgrade.sqlite3"
+    # Bootstrap with 001_initial only and seed an existing task + task reminder.
+    mig_dir = tmp_path / "migs_001"
+    mig_dir.mkdir()
+    src_migs = Path("company_assistant/migrations")
+    (mig_dir / "001_initial.sql").write_text(
+        (src_migs / "001_initial.sql").read_text(encoding="utf-8"),
+        encoding="utf-8",
+    )
+
+    db1 = Database(db_path)
+    await db1.connect()
+    assert await db1.migrate(mig_dir) == ["001_initial"]
+    settings = make_settings(tmp_path, DATABASE_PATH=str(db_path))
+    svc1 = create_services(settings, db=db1, clock=fake_clock)
+    alice = make_actor(ALICE_ID, display_name="Alice", username="alice", thread_id=55)
+    t, _ = await svc1.task_service.create_task(alice, "Existing task")
+    due1 = to_epoch(fake_clock()) + 3600
+    async with db1.transaction() as conn:
+        cur = await conn.execute(
+            """
+            INSERT INTO reminders (
+                chat_id, task_id, created_by, thread_id, due_at_utc,
+                status, attempts, next_attempt_at_utc, created_at_utc
+            ) VALUES (?, ?, ?, ?, ?, 'PENDING', 0, ?, ?)
+            """,
+            (ALLOWED_CHAT_ID, t.id, ALICE_ID, 55, due1, due1, to_epoch(fake_clock())),
+        )
+        rem_task_id = int(cur.lastrowid)
+    await db1.close()
+
+    # Now apply full migrations (002_standalone_reminders).
+    db2 = Database(db_path)
+    await db2.connect()
+    assert await db2.migrate() == ["002_standalone_reminders"]
+    svc2 = create_services(settings, db=db2, clock=fake_clock)
+
+    # Existing task reminder survived migration intact.
+    kept = await svc2.reminders_repo.get_reminder(ALLOWED_CHAT_ID, rem_task_id)
+    assert kept is not None and kept.task_id == t.id
+
+    # Schedule standalone reminder without task_id using compound duration 1h30m.
+    quick, created = await svc2.reminder_service.schedule_quick_reminder(
+        alice, "1h30m", "Check BTC chart"
+    )
+    assert created is True
+    assert quick.id > rem_task_id
+    assert quick.task_id is None and quick.note == "Check BTC chart"
+
+    # Does NOT pollute /tasks list (still only the 1 seeded task).
+    board = await svc2.task_service.list_board(ALLOWED_CHAT_ID)
+    assert board.total == 1
+
+    # Delivers standalone notification at 1h30m after first task reminder at 1h.
+    sender = FakeSender()
+    fake_clock.advance(minutes=65)
+    stats1 = await svc2.reminder_service.process_due_reminders(sender)
+    assert stats1.sent == 1 and "Existing task" in sender.sent[0]["text"]
+
+    fake_clock.advance(minutes=30)
+    stats2 = await svc2.reminder_service.process_due_reminders(sender)
+    assert stats2.sent == 1
+    assert f"Reminder #{quick.id}" in sender.sent[1]["text"]
+    assert "Check BTC chart" in sender.sent[1]["text"]
+    assert sender.sent[1]["thread_id"] == 55
+    await db2.close()

@@ -24,7 +24,7 @@ async def test_persistence_across_reopen_idempotent_migrations_and_concurrent_cr
     db = Database(settings.database_path)
     await db.connect()
     applied1 = await db.migrate()
-    assert applied1 == ["001_initial"]
+    assert applied1 == ["001_initial", "002_standalone_reminders"]
 
     # Repeated migrate is a safe no-op
     applied2 = await db.migrate()

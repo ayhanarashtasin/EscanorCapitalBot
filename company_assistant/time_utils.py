@@ -10,7 +10,9 @@ Clock = Callable[[], datetime]
 _DATE_RE = re.compile(r"^(\d{4})-(\d{2})-(\d{2})$")
 _DATETIME_RE = re.compile(r"^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?:(Z|[+-]\d{2}:\d{2}))?$")
 _TIME_ONLY_RE = re.compile(r"^(\d{2}):(\d{2})$")
-_RELATIVE_RE = re.compile(r"^in\s+(\d+)\s*([mhd])$", re.IGNORECASE)
+_RELATIVE_RE = re.compile(r"^(?:in\s+)?((?:\d+\s*[dhm]\s*)+)$", re.IGNORECASE)
+_DURATION_TOKEN_RE = re.compile(r"^(?:\d+[dhm])+$", re.IGNORECASE)
+_DURATION_PART_RE = re.compile(r"(\d+)\s*([dhm])", re.IGNORECASE)
 
 _MAX_RELATIVE_DAYS = 365
 
@@ -115,37 +117,91 @@ def parse_deadline(raw: str, tz: ZoneInfo, tz_name: str) -> int:
     raise TimeParseError("Invalid deadline format. Use YYYY-MM-DD or YYYY-MM-DD HH:MM (24-hour).")
 
 
+def is_duration_token(token: str) -> bool:
+    """Return True if token looks like a `d`/`h`/`m` duration (e.g. `45m`, `1h30m`, `2d4h`)."""
+    return bool(_DURATION_TOKEN_RE.match(token.strip()))
+
+
+def parse_duration(raw: str) -> timedelta:
+    """Parse single or compound `d`/`h`/`m` durations such as `45m`, `1d`, `1h30m`, `in 2d4h`."""
+    text = " ".join(raw.strip().split())
+    m_rel = _RELATIVE_RE.match(text)
+    if not m_rel:
+        raise TimeParseError(
+            f"Invalid duration {raw!r}. Supported units: d, h, m (e.g. 45m, 2h, 1d, 1h30m, 2d4h)."
+        )
+
+    totals = {"d": 0, "h": 0, "m": 0}
+    seen: set[str] = set()
+    for part_match in _DURATION_PART_RE.finditer(m_rel[1]):
+        amount = int(part_match[1])
+        unit = part_match[2].lower()
+        if unit in seen:
+            raise TimeParseError(
+                f"Duplicate unit {unit!r} in duration {raw!r}. Combine it into one value (e.g. 1h30m)."
+            )
+        seen.add(unit)
+        totals[unit] = amount
+
+    delta = timedelta(days=totals["d"], hours=totals["h"], minutes=totals["m"])
+    if delta < timedelta(minutes=1):
+        raise TimeParseError("Reminder duration must be at least 1 minute (e.g. 1m, 30m, 1h).")
+    if delta > timedelta(days=_MAX_RELATIVE_DAYS):
+        raise TimeParseError(
+            f"Reminders cannot be scheduled more than {_MAX_RELATIVE_DAYS} days ahead."
+        )
+    return delta
+
+
+def split_quick_reminder_args(raw: str) -> tuple[str, str] | None:
+    """Split `<when> [message]` from quick reminder arguments.
+
+    Supports `<duration> [msg]` (`1h30m`, `2d4h`, `45m`, `1d`), `in <duration> [msg]`,
+    `HH:MM [msg]`, and `YYYY-MM-DD HH:MM [msg]`. Returns None if no time expression leads.
+    """
+    text = raw.strip()
+    if not text:
+        return None
+    parts = text.split(maxsplit=1)
+    first = parts[0]
+    rest = parts[1].strip() if len(parts) > 1 else ""
+
+    if first.lower() == "in":
+        if not rest:
+            return None
+        sub = rest.split(maxsplit=1)
+        if not is_duration_token(sub[0]):
+            return None
+        return sub[0], (sub[1].strip() if len(sub) > 1 else "")
+
+    if is_duration_token(first) or _TIME_ONLY_RE.match(first):
+        return first, rest
+
+    if _DATE_RE.match(first) and rest:
+        sub = rest.split(maxsplit=1)
+        if _TIME_ONLY_RE.match(sub[0]) or _DATETIME_RE.match(f"{first} {sub[0]}"):
+            return f"{first} {sub[0]}", (sub[1].strip() if len(sub) > 1 else "")
+
+    return None
+
+
 def parse_reminder_time(
     raw: str,
     now_utc: datetime,
     tz: ZoneInfo,
     tz_name: str,
 ) -> int:
-    """Parse relative (`in 30m`), time-only (`18:00`), or absolute (`YYYY-MM-DD HH:MM`) reminder time."""
+    """Parse relative (`1h30m`, `in 30m`), time-only (`18:00`), or absolute (`YYYY-MM-DD HH:MM`) time."""
     text = " ".join(raw.strip().split())
     if not text:
         raise TimeParseError(
-            "Missing reminder time. Use `YYYY-MM-DD HH:MM`, `HH:MM`, or `in 30m` / `in 2h` / `in 1d`."
+            "Missing reminder time. Use `1h30m`, `2d4h`, `45m`, `1d`, `HH:MM`, or `YYYY-MM-DD HH:MM`."
         )
 
     now_epoch = to_epoch(now_utc)
 
-    m_rel = _RELATIVE_RE.match(text)
-    if m_rel:
-        amount = int(m_rel[1])
-        unit = m_rel[2].lower()
-        if amount < 1:
-            raise TimeParseError("Relative reminder duration must be at least 1.")
-        if unit == "m":
-            delta = timedelta(minutes=amount)
-        elif unit == "h":
-            delta = timedelta(hours=amount)
-        else:
-            delta = timedelta(days=amount)
-        if delta > timedelta(days=_MAX_RELATIVE_DAYS):
-            raise TimeParseError(
-                f"Reminders cannot be scheduled more than {_MAX_RELATIVE_DAYS} days ahead."
-            )
+    if _RELATIVE_RE.match(text):
+        delta = parse_duration(text)
         return to_epoch(now_utc + delta)
 
     m_time = _TIME_ONLY_RE.match(text)
