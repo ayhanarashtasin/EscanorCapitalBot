@@ -90,6 +90,7 @@ async def _send_task_board(
     title: str,
     empty_message: str,
     pending_only: bool = False,
+    completed_only: bool = False,
     mine_only: bool = False,
 ) -> None:
     actor = await guard_command(update, context)
@@ -104,6 +105,7 @@ async def _send_task_board(
             actor.chat_id,
             page=page,
             pending_only=pending_only,
+            completed_only=completed_only,
             assigned_to=actor.user_id if mine_only else None,
         )
     except TaskError as exc:
@@ -121,8 +123,20 @@ async def cmd_tasks(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         update,
         context,
         kind="tasks",
-        title="Company Tasks",
-        empty_message="No tasks yet. Create one with /task <description>.",
+        title="Active Tasks",
+        empty_message="No active tasks. Add one with /todo <description> (completed tasks are in /archive).",
+        pending_only=True,
+    )
+
+
+async def cmd_archive(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    await _send_task_board(
+        update,
+        context,
+        kind="archive",
+        title="Completed Tasks (Archive)",
+        empty_message="No completed tasks in archive yet. Use /done <id> to archive a finished task.",
+        completed_only=True,
     )
 
 
@@ -298,9 +312,9 @@ async def cmd_done(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             if canceled
             else ""
         )
-        header = f"✅ <b>Task #{updated.id} completed</b>{rem_note}"
+        header = f"✅ <b>Task #{updated.id} completed &amp; moved to /archive</b>{rem_note}"
     else:
-        header = f"ℹ️ <b>Task #{updated.id} was already completed</b>"
+        header = f"ℹ️ <b>Task #{updated.id} was already completed (in /archive)</b>"
     await reply_html(
         msg,
         format_task_card(details, services.settings, now_ts, header=header),

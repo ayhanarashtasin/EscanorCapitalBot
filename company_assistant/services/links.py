@@ -35,6 +35,7 @@ class LinkPageResult:
     total: int
     page: int
     total_pages: int
+    start_number: int = 1
 
 
 def _is_valid_hostname(host: str) -> bool:
@@ -208,7 +209,47 @@ class LinkService:
             page = total_pages
             offset = (page - 1) * page_size
             items, total = await self._links.list_links(chat_id, limit=page_size, offset=offset)
-        return LinkPageResult(items=items, total=total, page=page, total_pages=total_pages)
+        return LinkPageResult(
+            items=items,
+            total=total,
+            page=page,
+            total_pages=total_pages,
+            start_number=offset + 1,
+        )
+
+    async def get_link_position(self, chat_id: int, link_id: int) -> int | None:
+        return await self._links.get_active_position(chat_id, link_id)
+
+    async def remove_link_by_number(self, actor: AuthorizedActor, number: int) -> tuple[Link, int]:
+        """Soft-delete the Nth active link (1-based) so remaining links shift up automatically.
+
+        Returns (removed_link, remaining_active_count).
+        """
+        if number < 1:
+            raise ValidationError("Link number must be 1 or greater.")
+        link = await self._links.get_by_position(actor.chat_id, number)
+        if link is None:
+            total = await self._links.count_active(actor.chat_id)
+            if total == 0:
+                raise NotFoundError("There are no saved links to remove.")
+            raise NotFoundError(
+                f"Link #{number} does not exist. There are currently {total} saved link"
+                f"{'s' if total != 1 else ''} (use 1–{total})."
+            )
+        if not can_delete_link(actor.user_id, link, self._settings):
+            raise AuthorizationError(
+                f"Only the creator of link #{number} or a configured admin can remove it."
+            )
+        deleted = await self._links.soft_delete_link(
+            chat_id=actor.chat_id,
+            link_id=link.id,
+            actor_user_id=actor.user_id,
+            now_ts=self._now_ts(),
+        )
+        if not deleted:
+            raise NotFoundError(f"Link #{number} was already removed.")
+        remaining = await self._links.count_active(actor.chat_id)
+        return link, remaining
 
     async def request_delete(
         self, actor: AuthorizedActor, link_id: int

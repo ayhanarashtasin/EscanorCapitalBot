@@ -26,9 +26,9 @@ async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         [
             "<b>Company Assistant is ready in this group.</b>",
             "",
-            f"• Create a task: <code>/task{mention} Complete landing page</code>",
-            f"• Save a link: <code>/link{mention} Project Docs https://example.com</code>",
-            "• View tasks: <code>/tasks</code> or <code>/pending</code>",
+            f"• Add a task: <code>/todo{mention} Complete landing page</code> (or <code>/task</code>)",
+            "• View active tasks / archive: <code>/tasks</code> · <code>/done 1</code> · <code>/archive</code>",
+            f"• Manage numbered links: <code>/addlink{mention} Docs https://example.com</code> · <code>/links</code> · <code>/removelink 1</code>",
             "• Register yourself for assignments: <code>/whoami</code>",
             "• Full command list: <code>/help</code>",
         ]

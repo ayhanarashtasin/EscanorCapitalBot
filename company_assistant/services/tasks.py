@@ -178,6 +178,7 @@ class TaskService:
         *,
         page: int = 1,
         pending_only: bool = False,
+        completed_only: bool = False,
         assigned_to: int | None = None,
     ) -> PageResult:
         if page < 1:
@@ -187,6 +188,7 @@ class TaskService:
         items, total = await self._tasks.list_tasks(
             chat_id,
             pending_only=pending_only,
+            completed_only=completed_only,
             assigned_to=assigned_to,
             limit=page_size,
             offset=offset,
@@ -198,6 +200,7 @@ class TaskService:
             items, total = await self._tasks.list_tasks(
                 chat_id,
                 pending_only=pending_only,
+                completed_only=completed_only,
                 assigned_to=assigned_to,
                 limit=page_size,
                 offset=offset,

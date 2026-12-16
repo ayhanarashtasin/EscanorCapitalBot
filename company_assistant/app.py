@@ -7,7 +7,7 @@ import os
 from pathlib import Path
 from typing import Any
 
-from telegram import BotCommandScopeChat, LinkPreviewOptions, Update
+from telegram import BotCommandScopeChat, LinkPreviewOptions, MessageEntity, Update
 from telegram.constants import ParseMode
 from telegram.error import Conflict, TelegramError
 from telegram.ext import (
@@ -36,7 +36,7 @@ from company_assistant.handlers.general import (
     handle_group_migration,
     handle_reply_prompt,
 )
-from company_assistant.handlers.links import cmd_link, cmd_links, cmd_unlink
+from company_assistant.handlers.links import cmd_link, cmd_links, cmd_removelink, cmd_unlink
 from company_assistant.handlers.members import cmd_members, cmd_whoami
 from company_assistant.handlers.reminders import (
     cmd_cancelreminder,
@@ -45,6 +45,7 @@ from company_assistant.handlers.reminders import (
 )
 from company_assistant.handlers.search import cmd_search
 from company_assistant.handlers.tasks import (
+    cmd_archive,
     cmd_assign,
     cmd_deadline,
     cmd_delete,
@@ -76,13 +77,17 @@ from company_assistant.time_utils import Clock, utc_now
 logger = logging.getLogger(__name__)
 
 _COMMAND_HANDLERS = {
+    "todo": cmd_task,
     "task": cmd_task,
     "tasks": cmd_tasks,
+    "archive": cmd_archive,
     "assign": cmd_assign,
     "mytasks": cmd_mytasks,
     "done": cmd_done,
     "pending": cmd_pending,
     "deadline": cmd_deadline,
+    "addlink": cmd_link,
+    "removelink": cmd_removelink,
     "link": cmd_link,
     "links": cmd_links,
     "search": cmd_search,
@@ -101,6 +106,55 @@ _COMMAND_HANDLERS = {
     "cancelreminder": cmd_cancelreminder,
     "privacy": cmd_privacy,
 }
+
+
+class FlexibleCommandHandler(CommandHandler):
+    """CommandHandler that still matches when copy-pasted commands have a leading code/bold entity."""
+
+    def check_update(self, update: object):
+        result = super().check_update(update)
+        if result is not None:
+            return result
+        if not (isinstance(update, Update) and update.effective_message):
+            return None
+        message = update.effective_message
+        if not (message.text and message.text.startswith("/") and message.get_bot()):
+            return None
+
+        # Match a BOT_COMMAND entity at offset 0 even if Telegram placed a CODE/BOLD entity first,
+        # OR a plain monospace-wrapped `/cmd[@bot]` copied from formatted chat text.
+        cmd_entity = next(
+            (
+                e
+                for e in (message.entities or ())
+                if e.type == MessageEntity.BOT_COMMAND and e.offset == 0
+            ),
+            None,
+        )
+        if cmd_entity is not None:
+            command = message.text[1 : cmd_entity.length]
+        elif any(e.type == MessageEntity.CODE and e.offset == 0 for e in (message.entities or ())):
+            first_token = message.text.split(maxsplit=1)[0]
+            command = first_token[1:]
+        else:
+            return None
+
+        args = message.text.split()[1:]
+        bot_username = message.get_bot().username or ""
+        command_parts = command.split("@")
+        command_parts.append(bot_username)
+        if not (
+            command_parts[0].lower() in self.commands
+            and command_parts[1].lower() == bot_username.lower()
+        ):
+            return None
+        if not self._check_correct_args(args):
+            return None
+        filter_result = self.filters.check_update(update)
+        if filter_result:
+            return args, filter_result
+        return False
+
 
 # Verify zero drift between COMMAND_REGISTRY and wired CommandHandlers at import time.
 if frozenset(_COMMAND_HANDLERS.keys()) != COMMAND_NAMES:
@@ -372,7 +426,7 @@ def build_application(
     app.add_handler(TypeHandler(Update, _log_update_metadata), group=-1)
 
     for name, handler_fn in _COMMAND_HANDLERS.items():
-        app.add_handler(CommandHandler(name, handler_fn))
+        app.add_handler(FlexibleCommandHandler(name, handler_fn))
 
     app.add_handler(CallbackQueryHandler(handle_callback))
     app.add_handler(MessageHandler(filters.StatusUpdate.MIGRATE, handle_group_migration))

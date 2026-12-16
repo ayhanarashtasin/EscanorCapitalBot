@@ -300,8 +300,9 @@ async def test_end_to_end_command_workflows_html_escaping_and_threads(harness: B
     assert "Link #2 saved" in harness.request.last_message()["text"]
 
     await harness.send_command("/links", user_id=BOSS_ID)
-    assert "Link #1" in harness.request.last_message()["text"]
-    assert "Link #2" in harness.request.last_message()["text"]
+    links_text = harness.request.last_message()["text"]
+    assert "<b>1.</b>" in links_text and "Grabbit Website" in links_text
+    assert "<b>2.</b>" in links_text and "Design Spec" in links_text
 
     await harness.send_command("/search Grabbit --page 1", user_id=BOSS_ID)
     search_text = harness.request.last_message()["text"]
@@ -446,3 +447,68 @@ async def test_conflict_error_handler_stops_running_and_redacts_token(
     assert stopped is True
     assert any("Conflict" in rec.message for rec in caplog.records)
     assert all(FAKE_TOKEN not in rec.message for rec in caplog.records)
+
+
+async def test_todo_archive_sequential_addlink_removelink_and_code_entity(
+    harness: BotHarness,
+) -> None:
+    # 1. /todo adds a task; /done removes it from active /tasks and moves it into /archive
+    await harness.send_command("/todo Build referral page", user_id=BOSS_ID)
+    assert "Task #1 created" in harness.request.last_message()["text"]
+
+    await harness.send_command("/todo Write release notes", user_id=BOSS_ID)
+    assert "Task #2 created" in harness.request.last_message()["text"]
+
+    await harness.send_command("/done 1", user_id=BOSS_ID)
+    assert "moved to /archive" in harness.request.last_message()["text"]
+
+    # /tasks shows only active Task #2, NOT archived Task #1
+    await harness.send_command("/tasks", user_id=BOSS_ID)
+    active_text = harness.request.last_message()["text"]
+    assert "#2" in active_text and "#1" not in active_text
+
+    # /archive shows completed Task #1, NOT active Task #2
+    await harness.send_command("/archive", user_id=BOSS_ID)
+    arch_text = harness.request.last_message()["text"]
+    assert "#1" in arch_text and "Build referral page" in arch_text and "#2" not in arch_text
+
+    # 2. /addlink appends to bottom in numbered sequence 1, 2, 3
+    await harness.send_command("/addlink First https://first.example.com", user_id=BOSS_ID)
+    assert "Link #1 saved" in harness.request.last_message()["text"]
+
+    await harness.send_command("/addlink Second https://second.example.com", user_id=BOSS_ID)
+    assert "Link #2 saved" in harness.request.last_message()["text"]
+
+    await harness.send_command("/addlink Third https://third.example.com", user_id=BOSS_ID)
+    assert "Link #3 saved" in harness.request.last_message()["text"]
+
+    # Unauthorized non-creator / non-admin cannot /removelink
+    await harness.send_command("/removelink 1", user_id=BOB_ID, first_name="Bob", username="bob")
+    assert "only the creator" in harness.request.last_message()["text"].lower()
+
+    # /removelink 1 removes First and shifts Second -> 1, Third -> 2
+    await harness.send_command("/removelink 1", user_id=BOSS_ID)
+    assert "Removed link #1" in harness.request.last_message()["text"]
+    assert "shifted up (2 left)" in harness.request.last_message()["text"]
+
+    await harness.send_command("/links", user_id=BOSS_ID)
+    seq_text = harness.request.last_message()["text"]
+    assert "<b>1.</b>" in seq_text and "Second" in seq_text
+    assert "<b>2.</b>" in seq_text and "Third" in seq_text
+    assert "First" not in seq_text
+    assert seq_text.index("Second") < seq_text.index("Third")
+
+    # Next /addlink appends at bottom as #3
+    await harness.send_command("/addlink Fourth https://fourth.example.com", user_id=BOSS_ID)
+    assert "Link #3 saved" in harness.request.last_message()["text"]
+
+    # 3. Copy-pasted monospace (`code` entity at offset 0, NO bot_command entity) still works!
+    await harness.send_command(
+        f"/whoami@{BOT_USERNAME}",
+        user_id=ALICE_ID,
+        first_name="Alice",
+        username="alice",
+        entities=[{"type": "code", "offset": 0, "length": 8 + len(BOT_USERNAME)}],
+        auto_command_entity=False,
+    )
+    assert str(ALICE_ID) in harness.request.last_message()["text"]

@@ -329,11 +329,10 @@ def assign_picker_keyboard(
     return InlineKeyboardMarkup(rows)
 
 
-def format_link_saved(link: Link, *, created: bool) -> str:
+def format_link_saved(link: Link, *, created: bool, position: int | None = None) -> str:
+    num = position if position is not None else link.id
     heading = (
-        f"🔗 <b>Link #{link.id} saved</b>"
-        if created
-        else f"ℹ️ <b>Already saved as Link #{link.id}</b>"
+        f"🔗 <b>Link #{num} saved</b>" if created else f"ℹ️ <b>Already saved as Link #{num}</b>"
     )
     return _fit_lines(
         [
@@ -345,25 +344,32 @@ def format_link_saved(link: Link, *, created: bool) -> str:
     )
 
 
-def link_saved_keyboard(link: Link) -> InlineKeyboardMarkup:
+def link_saved_keyboard(link: Link, *, position: int | None = None) -> InlineKeyboardMarkup:
+    num = position if position is not None else link.id
     return InlineKeyboardMarkup(
         [
-            [InlineKeyboardButton(f"Open #{link.id}", url=link.url)],
-            [InlineKeyboardButton("🗑 Delete link", callback_data=cb_data(f"l:del:{link.id}"))],
+            [InlineKeyboardButton(f"Open #{num}", url=link.url)],
+            [InlineKeyboardButton("🗑 Remove link", callback_data=cb_data(f"l:del:{link.id}"))],
         ]
     )
 
 
 def format_links_list(page_result: LinkPageResult) -> str:
     if page_result.total == 0:
-        return "<b>Project Links</b>\n\nNo project links saved yet. Use <code>/link Title https://example.com</code>."
+        return (
+            "<b>Project Links</b>\n\n"
+            "No project links saved yet. Use <code>/addlink Title https://example.com</code>."
+        )
     lines = [
         f"<b>Project Links</b> ({page_result.total} total — Page {page_result.page}/{page_result.total_pages})",
         "",
     ]
-    for lk in page_result.items:
+    for offset_idx, lk in enumerate(page_result.items):
+        num = page_result.start_number + offset_idx
+        url_preview = truncate_plain(lk.url, 90)
         lines.append(
-            f'🔗 <b>Link #{lk.id}</b> — <a href="{esc(lk.url)}">{esc(truncate_plain(lk.title, 80))}</a>'
+            f'<b>{num}.</b> <a href="{esc(lk.url)}">{esc(truncate_plain(lk.title, 70))}</a>\n'
+            f"   <code>{esc(url_preview)}</code>"
         )
     return _fit_lines(lines)
 
@@ -373,8 +379,9 @@ def links_list_keyboard(
     actor_user_id: int,
 ) -> InlineKeyboardMarkup | None:
     rows: list[list[InlineKeyboardButton]] = []
-    for lk in page_result.items:
-        btn_title = truncate_plain(f"🔗 #{lk.id} {lk.title}", 40)
+    for offset_idx, lk in enumerate(page_result.items):
+        num = page_result.start_number + offset_idx
+        btn_title = truncate_plain(f"🔗 {num}. {lk.title}", 40)
         rows.append([InlineKeyboardButton(btn_title, url=lk.url)])
     nav = _pagination_row(
         "pg:links", page_result.page, page_result.total_pages, f":{actor_user_id}"

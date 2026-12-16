@@ -20,6 +20,13 @@ class CommandSpec:
 COMMAND_REGISTRY: tuple[CommandSpec, ...] = (
     # --- 12 Mandatory Commands ---
     CommandSpec(
+        "todo",
+        "Add a new task (alias for /task)",
+        "/todo <text> (or reply with /todo)",
+        "Tasks",
+        mandatory=False,
+    ),
+    CommandSpec(
         "task",
         "Create a new task (or reply to a message)",
         "/task <text> (or reply with /task)",
@@ -28,10 +35,17 @@ COMMAND_REGISTRY: tuple[CommandSpec, ...] = (
     ),
     CommandSpec(
         "tasks",
-        "List all tasks (open first, paginated)",
+        "List active tasks (completed move to /archive)",
         "/tasks [page]",
         "Tasks",
         mandatory=True,
+    ),
+    CommandSpec(
+        "archive",
+        "Show completed (archived) tasks",
+        "/archive [page]",
+        "Tasks",
+        mandatory=False,
     ),
     CommandSpec(
         "assign",
@@ -49,7 +63,7 @@ COMMAND_REGISTRY: tuple[CommandSpec, ...] = (
     ),
     CommandSpec(
         "done",
-        "Mark a task completed",
+        "Complete a task and move it to /archive",
         "/done <id>",
         "Tasks",
         mandatory=True,
@@ -69,15 +83,29 @@ COMMAND_REGISTRY: tuple[CommandSpec, ...] = (
         mandatory=True,
     ),
     CommandSpec(
+        "addlink",
+        "Append a project URL to the bottom of /links",
+        "/addlink [title] <https://...> (or reply with /addlink [title])",
+        "Links & Search",
+        mandatory=False,
+    ),
+    CommandSpec(
+        "removelink",
+        "Remove a link by list number and shift the rest up",
+        "/removelink <number>",
+        "Links & Search",
+        mandatory=False,
+    ),
+    CommandSpec(
         "link",
-        "Save a project URL (or reply to a link)",
+        "Save a project URL (alias for /addlink)",
         "/link [title] <https://...> (or reply with /link [title])",
         "Links & Search",
         mandatory=True,
     ),
     CommandSpec(
         "links",
-        "List saved project links",
+        "List saved project links in numbered sequence",
         "/links [page]",
         "Links & Search",
         mandatory=True,

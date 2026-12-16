@@ -114,14 +114,46 @@ async def cmd_link(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             source_message_id=source_message_id,
             operation_key=f"upd:{update.update_id}",
         )
+        position = await services.link_service.get_link_position(actor.chat_id, link.id)
     except TaskError as exc:
         await reply_html(msg, f"⚠️ {esc(str(exc))}")
         return
 
     await reply_html(
         msg,
-        format_link_saved(link, created=created),
-        reply_markup=link_saved_keyboard(link),
+        format_link_saved(link, created=created, position=position),
+        reply_markup=link_saved_keyboard(link, position=position),
+    )
+
+
+async def cmd_removelink(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Remove a link by its 1-based /links list number and shift remaining links up."""
+    actor = await guard_command(update, context, is_write=True)
+    if actor is None or update.effective_message is None:
+        return
+    msg = update.effective_message
+    services = get_services(context)
+    raw = extract_command_args(msg)
+    if not raw:
+        await reply_html(
+            msg, "Usage: <code>/removelink &lt;number&gt;</code> (e.g. <code>/removelink 1</code>)"
+        )
+        return
+    try:
+        number = parse_positive_int(raw.split()[0], "Link number")
+        removed, remaining = await services.link_service.remove_link_by_number(actor, number)
+    except TaskError as exc:
+        await reply_html(msg, f"⚠️ {esc(str(exc))}")
+        return
+
+    shift_note = (
+        f"Remaining links shifted up ({remaining} left). Use <code>/links</code> to view."
+        if remaining > 0
+        else "The link list is now empty."
+    )
+    await reply_html(
+        msg,
+        f"🗑 <b>Removed link #{number}:</b> {esc(removed.title)}\n{shift_note}",
     )
 
 

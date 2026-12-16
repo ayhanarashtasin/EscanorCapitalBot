@@ -247,11 +247,16 @@ class BotHarness:
         thread_id: int | None = None,
         sender_chat_id: int | None = None,
         update_id: int | None = None,
+        auto_command_entity: bool = True,
     ) -> Update:
         uid = update_id if update_id is not None else self.next_update_id()
         mid = self.next_msg_id()
         built_entities = list(entities or [])
-        if text.startswith("/") and not any(e.get("type") == "bot_command" for e in built_entities):
+        if (
+            auto_command_entity
+            and text.startswith("/")
+            and not any(e.get("type") == "bot_command" for e in built_entities)
+        ):
             cmd_len = len(text.split(maxsplit=1)[0])
             built_entities.insert(0, {"type": "bot_command", "offset": 0, "length": cmd_len})
 

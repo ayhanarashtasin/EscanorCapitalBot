@@ -148,21 +148,23 @@ python -m pytest -q
 
 ## Commands Reference
 
-All 24 commands below are registered automatically in `Application.post_init` using `BotCommandScopeChat(chat_id=ALLOWED_CHAT_ID)` from a single command registry (`company_assistant/commands.py`). If multiple bots are present in your group or privacy mode blocks bare commands, address the bot explicitly (e.g. `/task@YourBotUsername ...`).
+All 28 commands below are registered automatically in `Application.post_init` using `BotCommandScopeChat(chat_id=ALLOWED_CHAT_ID)` from a single command registry (`company_assistant/commands.py`). If multiple bots are present in your group or privacy mode blocks bare commands, address the bot explicitly (e.g. `/todo@YourBotUsername ...`).
 
-### Mandatory Workspace Commands (12)
+### Primary & Mandatory Workspace Commands
 
 | Command | Example | Behavior |
 |---|---|---|
-| `/task` | `/task Complete Grabbit landing page` or reply with `/task@Bot` | Create a persistent open task (supports multiline title + details, or replied-to text/caption) with inline buttons. |
-| `/tasks` | `/tasks` or `/tasks 2` | Paginated board (open/in-progress first, priority desc, deadline asc, then completed). |
+| `/todo` / `/task` | `/todo Complete Grabbit landing page` or reply with `/todo@Bot` | Add a persistent open task (supports multiline title + details, or replied-to text/caption) with inline buttons. |
+| `/tasks` | `/tasks` or `/tasks 2` | Paginated **active** tasks (completed tasks move to `/archive`). |
+| `/archive` | `/archive` or `/archive 2` | Paginated list of all previously completed tasks. |
+| `/done` | `/done 1` | Mark task completed idempotently, remove it from `/tasks` into `/archive`, and cancel its pending reminders. |
 | `/assign` | `/assign 1 @alex`, `/assign 1 123456789`, or reply with `/assign 1` | Assign task to a known human group member by numeric ID (resolves unambiguous `@username`, numeric ID, text mention, or reply). |
 | `/mytasks` | `/mytasks` or `/mytasks 2` | Tasks assigned to the caller's numeric Telegram ID (survives username changes). |
-| `/done` | `/done 1` | Mark task completed idempotently, record actor/time, and cancel pending reminders for that task. |
 | `/pending` | `/pending` or `/pending 2` | Paginated open and in-progress tasks, highlighting overdue items. |
 | `/deadline` | `/deadline 1 2026-12-20` or `/deadline 1 2026-12-20 18:00` | Set deadline in `BOT_TIMEZONE` (date alone defaults to `23:59`; rejects invalid/ambiguous DST times; flags past dates as overdue). |
-| `/link` | `/link Grabbit Website https://example.com` or reply with `/link Grabbit` | Validate and save one HTTP(S) URL. Duplicate active URLs return the existing Link ID. |
-| `/links` | `/links` or `/links 2` | Paginated project link directory with clickable buttons and link IDs. |
+| `/addlink` / `/link` | `/addlink Grabbit Website https://example.com` or reply with `/addlink Grabbit` | Validate and append one HTTP(S) URL to the bottom of `/links` (e.g., after link 8 comes link 9). Duplicate active URLs return the existing number. |
+| `/links` | `/links` or `/links 2` | Paginated project link directory in ascending numbered sequence (`1.`, `2.`, `3.`, ...) with clickable buttons. |
+| `/removelink` | `/removelink 1` | Remove the link at that list number (creator or admin) and shift all remaining links up (`2` becomes `1`, etc.). |
 | `/search` | `/search Grabbit` or `/search Grabbit --page 2` | Unicode-friendly case-insensitive literal substring search across tasks and links, paginated with `Task #` / `Link #` labels. |
 | `/remind` | `/remind 1 2026-12-20 17:00`, `/remind 1 18:00`, `/remind 1 in 30m` | Schedule a persistent SQLite reminder (`m`, `h`, `d` relative units or next local `HH:MM`). |
 | `/help` | `/help` | Show implemented commands, syntax, reply tips, and permissions. |

@@ -372,14 +372,32 @@ async def _handle_pagination_callback(
         return
 
     if kind == "tasks":
-        res = await services.task_service.list_board(actor.chat_id, page=page)
+        res = await services.task_service.list_board(actor.chat_id, page=page, pending_only=True)
         await query.answer()
         await _safe_edit(
             query,
             format_task_list(
-                "Company Tasks", res, services.settings, now_ts, empty_message="No tasks yet."
+                "Active Tasks",
+                res,
+                services.settings,
+                now_ts,
+                empty_message="No active tasks (completed tasks are in /archive).",
             ),
             reply_markup=task_list_keyboard("tasks", res, owner_id),
+        )
+    elif kind == "archive":
+        res = await services.task_service.list_board(actor.chat_id, page=page, completed_only=True)
+        await query.answer()
+        await _safe_edit(
+            query,
+            format_task_list(
+                "Completed Tasks (Archive)",
+                res,
+                services.settings,
+                now_ts,
+                empty_message="No completed tasks in archive yet.",
+            ),
+            reply_markup=task_list_keyboard("archive", res, owner_id),
         )
     elif kind == "pending":
         res = await services.task_service.list_board(actor.chat_id, page=page, pending_only=True)

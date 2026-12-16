@@ -143,6 +143,7 @@ class TaskRepository:
         chat_id: int,
         *,
         pending_only: bool = False,
+        completed_only: bool = False,
         assigned_to: int | None = None,
         limit: int,
         offset: int,
@@ -151,17 +152,24 @@ class TaskRepository:
         params: list[int | str] = [chat_id]
         if pending_only:
             clauses.append("status IN ('OPEN', 'IN_PROGRESS')")
+        elif completed_only:
+            clauses.append("status = 'DONE'")
         if assigned_to is not None:
             clauses.append("assigned_to = ?")
             params.append(assigned_to)
 
         where = " AND ".join(clauses)
+        order_by = (
+            "COALESCE(completed_at_utc, updated_at_utc) DESC, id DESC"
+            if completed_only
+            else _BOARD_ORDER_BY
+        )
         count_cur = await self._db.conn.execute(
             f"SELECT COUNT(*) AS c FROM tasks WHERE {where}", params
         )
         total = int((await count_cur.fetchone())["c"])
         cur = await self._db.conn.execute(
-            f"SELECT * FROM tasks WHERE {where} ORDER BY {_BOARD_ORDER_BY} LIMIT ? OFFSET ?",
+            f"SELECT * FROM tasks WHERE {where} ORDER BY {order_by} LIMIT ? OFFSET ?",
             [*params, limit, offset],
         )
         return [_row_to_task(r) for r in await cur.fetchall()], total

@@ -123,16 +123,55 @@ class LinkRepository:
             (chat_id,),
         )
         total = int((await count_cur.fetchone())["c"])
+        # Ascending order so newly added links always append at the bottom (1, 2, 3, ...).
         cur = await self._db.conn.execute(
             """
             SELECT * FROM links
             WHERE chat_id = ? AND deleted_at_utc IS NULL
-            ORDER BY id DESC
+            ORDER BY id ASC
             LIMIT ? OFFSET ?
             """,
             (chat_id, limit, offset),
         )
         return [_row_to_link(r) for r in await cur.fetchall()], total
+
+    async def get_active_position(self, chat_id: int, link_id: int) -> int | None:
+        """Return 1-based display sequence position of an active link (ORDER BY id ASC)."""
+        cur = await self._db.conn.execute(
+            """
+            SELECT COUNT(*) AS pos FROM links
+            WHERE chat_id = ? AND deleted_at_utc IS NULL AND id <= ?
+              AND EXISTS (
+                  SELECT 1 FROM links WHERE chat_id = ? AND id = ? AND deleted_at_utc IS NULL
+              )
+            """,
+            (chat_id, link_id, chat_id, link_id),
+        )
+        pos = int((await cur.fetchone())["pos"])
+        return pos if pos > 0 else None
+
+    async def get_by_position(self, chat_id: int, position: int) -> Link | None:
+        """Fetch active link at 1-based sequence position (ORDER BY id ASC)."""
+        if position < 1:
+            return None
+        cur = await self._db.conn.execute(
+            """
+            SELECT * FROM links
+            WHERE chat_id = ? AND deleted_at_utc IS NULL
+            ORDER BY id ASC
+            LIMIT 1 OFFSET ?
+            """,
+            (chat_id, position - 1),
+        )
+        row = await cur.fetchone()
+        return _row_to_link(row) if row is not None else None
+
+    async def count_active(self, chat_id: int) -> int:
+        cur = await self._db.conn.execute(
+            "SELECT COUNT(*) AS c FROM links WHERE chat_id = ? AND deleted_at_utc IS NULL",
+            (chat_id,),
+        )
+        return int((await cur.fetchone())["c"])
 
     async def soft_delete_link(
         self,
