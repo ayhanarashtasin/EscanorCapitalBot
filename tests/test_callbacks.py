@@ -276,10 +276,13 @@ async def test_native_ui_styles_copy_buttons_and_expandable_blocks(harness: BotH
     assert "reply_markup" not in links_msg or links_msg["reply_markup"] is None
 
     # /archive single page renders without # numbering and without task buttons
-    await harness.send_command("/task Archive sample", user_id=ALICE_ID)
-    await harness.send_command("/done 2", user_id=ALICE_ID)
-    await harness.send_command("/archive", user_id=ALICE_ID)
+    await harness.send_command(
+        "/task Archive sample", user_id=ALICE_ID, first_name="Alice", username="alice"
+    )
+    await harness.send_command("/done 2", user_id=ALICE_ID, first_name="Alice", username="alice")
+    await harness.send_command("/archive", user_id=ALICE_ID, first_name="Alice", username="alice")
     arch_msg = harness.request.last_message()
     assert "<b>2.</b> Archive sample" in arch_msg["text"]
     assert "#2" not in arch_msg["text"]
+    assert "by Alice" in arch_msg["text"] and "@alice" not in arch_msg["text"]
     assert "reply_markup" not in arch_msg or arch_msg["reply_markup"] is None

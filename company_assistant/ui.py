@@ -96,9 +96,14 @@ def tg_time(unix_ts: int, settings: Settings, *, short: bool = False, fmt: str =
     return f'<tg-time unix="{int(unix_ts)}" format="{fmt}">{esc(fallback)}</tg-time>'
 
 
-def format_member_plain(member: Member | None, user_id: int | None) -> str:
+def format_member_plain(
+    member: Member | None,
+    user_id: int | None,
+    *,
+    include_username: bool = True,
+) -> str:
     if member is not None:
-        if member.username:
+        if include_username and member.username:
             return f"{member.display_name} (@{member.username})"
         return member.display_name
     if user_id is not None:
@@ -344,7 +349,9 @@ def format_task_list(
                 if task.completed_by is not None:
                     who = esc(
                         format_member_plain(
-                            page_result.members.get(task.completed_by), task.completed_by
+                            page_result.members.get(task.completed_by),
+                            task.completed_by,
+                            include_username=False,
                         )
                     )
                     meta_line = f"Completed {comp_time} by {who}"
@@ -352,7 +359,11 @@ def format_task_list(
                     meta_line = f"Completed {comp_time}"
             elif task.assigned_to is not None:
                 who = esc(
-                    format_member_plain(page_result.members.get(task.assigned_to), task.assigned_to)
+                    format_member_plain(
+                        page_result.members.get(task.assigned_to),
+                        task.assigned_to,
+                        include_username=False,
+                    )
                 )
                 meta_line = f"Assigned to {who}"
             else:
