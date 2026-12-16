@@ -2,10 +2,12 @@
 .gitignore
 .github
 .railway
+.agents
 .env
 .env.*
 railway.toml
 compose.yaml
+bot-ui
 .venv
 venv
 env

@@ -19,6 +19,7 @@ from company_assistant.services.tasks import TaskError, ValidationError
 from company_assistant.ui import (
     confirm_delete_keyboard,
     esc,
+    format_confirm_delete,
     format_link_saved,
     format_links_list,
     link_saved_keyboard,
@@ -153,7 +154,7 @@ async def cmd_removelink(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     )
     await reply_html(
         msg,
-        f"🗑 <b>Removed link #{number}:</b> {esc(removed.title)}\n{shift_note}",
+        f"✅ <b>Removed link #{number}:</b> {esc(removed.title)}\n{shift_note}",
     )
 
 
@@ -195,9 +196,9 @@ async def cmd_unlink(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
         await reply_html(msg, f"⚠️ {esc(str(exc))}")
         return
 
-    text = (
-        f"🗑 <b>Confirm deletion of Link #{link.id}</b>\n"
-        f"{esc(link.title)}\n\n"
-        f"Only <b>{esc(actor.display_name)}</b> can confirm (expires in 5 minutes)."
+    text = format_confirm_delete("Link", link.id, link.title, actor.display_name)
+    await reply_html(
+        msg,
+        text,
+        reply_markup=confirm_delete_keyboard(pending.token, confirm_label="Delete link"),
     )
-    await reply_html(msg, text, reply_markup=confirm_delete_keyboard(pending.token))

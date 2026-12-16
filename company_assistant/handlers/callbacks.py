@@ -24,6 +24,7 @@ from company_assistant.ui import (
     assign_picker_keyboard,
     confirm_delete_keyboard,
     esc,
+    format_confirm_delete,
     format_links_list,
     format_member_mention,
     format_members_list,
@@ -37,6 +38,7 @@ from company_assistant.ui import (
     search_results_keyboard,
     task_card_keyboard,
     task_list_keyboard,
+    truncate_plain,
 )
 
 _PRIORITY_CODES = {"L": "low", "N": "normal", "H": "high"}
@@ -212,8 +214,9 @@ async def _handle_task_callback(
             )
         await query.answer()
         text = (
-            f"👤 <b>Assign Task #{task_id}</b> — {esc(details.task.title)}\n\n"
-            "Select a known group member below, or reply to a member's message with "
+            f"<b>Assign Task #{task_id}</b>\n"
+            f"{esc(truncate_plain(details.task.title, 70))}\n\n"
+            "Select a member below, or reply to their message with "
             f"<code>/assign {task_id}</code>.\n"
             "<i>Missing someone? Ask them to run /whoami once.</i>"
         )
@@ -241,7 +244,7 @@ async def _handle_task_callback(
         await query.answer(f"Assigned to {member.display_name}" if changed else "Already assigned")
         mention = format_member_mention(member, member.user_id)
         header = (
-            f"👤 <b>Task #{updated.id} assigned to {mention}</b>"
+            f"✅ <b>Task #{updated.id} assigned to {mention}</b>"
             if changed
             else f"ℹ️ <b>Task #{updated.id} is already assigned to {mention}</b>"
         )
@@ -267,10 +270,10 @@ async def _handle_task_callback(
                 chat_id=actor.chat_id,
                 message_thread_id=actor.thread_id,
                 text=(
-                    f"📅 <b>Set deadline for Task #{task_id}</b>\n"
-                    f"Send <code>/deadline {task_id} YYYY-MM-DD [HH:MM]</code>, "
-                    f"or reply directly to this message with <code>YYYY-MM-DD</code> or <code>YYYY-MM-DD HH:MM</code> "
-                    f"({esc(services.settings.timezone_name)} — expires in 5 min)."
+                    f"<b>Set deadline for Task #{task_id}</b>\n\n"
+                    f"Reply to this message with <code>YYYY-MM-DD</code> or <code>YYYY-MM-DD HH:MM</code>, "
+                    f"or send <code>/deadline {task_id} YYYY-MM-DD [HH:MM]</code>.\n"
+                    f"<i>Timezone: {esc(services.settings.timezone_name)} · expires in 5 min</i>"
                 ),
                 parse_mode=ParseMode.HTML,
                 link_preview_options=LinkPreviewOptions(is_disabled=True),
@@ -307,13 +310,18 @@ async def _handle_task_callback(
     if op == "del":
         task, pending = await services.task_service.request_delete(actor, task_id)
         await query.answer("Please confirm deletion below.")
-        text = (
-            f"🗑 <b>Confirm deletion of Task #{task.id}</b>\n"
-            f"{esc(task.title)}\n\n"
-            f"Pending reminders will also be canceled. "
-            f"Only <b>{esc(actor.display_name)}</b> can confirm (expires in 5 minutes)."
+        text = format_confirm_delete(
+            "Task",
+            task.id,
+            task.title,
+            actor.display_name,
+            extra_note="Pending reminders for this task will also be canceled.",
         )
-        await _safe_edit(query, text, reply_markup=confirm_delete_keyboard(pending.token))
+        await _safe_edit(
+            query,
+            text,
+            reply_markup=confirm_delete_keyboard(pending.token, confirm_label="Delete task"),
+        )
         return
 
     await query.answer("Unknown task action.", show_alert=False)
@@ -338,12 +346,12 @@ async def _handle_link_callback(
 
     link, pending = await services.link_service.request_delete(actor, link_id)
     await query.answer("Please confirm link deletion below.")
-    text = (
-        f"🗑 <b>Confirm deletion of Link #{link.id}</b>\n"
-        f"{esc(link.title)}\n\n"
-        f"Only <b>{esc(actor.display_name)}</b> can confirm (expires in 5 minutes)."
+    text = format_confirm_delete("Link", link.id, link.title, actor.display_name)
+    await _safe_edit(
+        query,
+        text,
+        reply_markup=confirm_delete_keyboard(pending.token, confirm_label="Delete link"),
     )
-    await _safe_edit(query, text, reply_markup=confirm_delete_keyboard(pending.token))
 
 
 async def _handle_pagination_callback(
@@ -533,7 +541,7 @@ async def _handle_confirm_callback(
                 conn, token=token, chat_id=actor.chat_id, actor_user_id=actor.user_id, now_ts=now_ts
             )
         await query.answer("Canceled")
-        await _safe_edit(query, "✖ Deletion canceled.")
+        await _safe_edit(query, "Deletion canceled.")
         return
 
     if pending.action_type == "delete_task":
@@ -544,9 +552,9 @@ async def _handle_confirm_callback(
             else ""
         )
         await query.answer(f"Task #{task_id} deleted")
-        await _safe_edit(query, f"🗑 <b>Task #{task_id} deleted</b>{rem_note}.")
+        await _safe_edit(query, f"✅ <b>Task #{task_id} deleted</b>{rem_note}.")
         return
 
     link_id = await services.link_service.confirm_delete(actor, token)
     await query.answer(f"Link #{link_id} deleted")
-    await _safe_edit(query, f"🗑 <b>Link #{link_id} deleted.</b>")
+    await _safe_edit(query, f"✅ <b>Link #{link_id} deleted.</b>")

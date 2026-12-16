@@ -44,3 +44,7 @@ coverage.xml
 Thumbs.db
 .vscode/
 .idea/
+
+# Local agent skills / UI audit workspace
+.agents/
+bot-ui/

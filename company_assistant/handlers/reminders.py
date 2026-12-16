@@ -11,11 +11,13 @@ from company_assistant.handlers import (
     reply_html,
 )
 from company_assistant.services.tasks import TaskError, ValidationError
-from company_assistant.time_utils import TimeParseError, format_local
+from company_assistant.time_utils import TimeParseError
 from company_assistant.ui import (
     esc,
     format_reminders_list,
     reminders_list_keyboard,
+    tg_time,
+    truncate_plain,
 )
 
 
@@ -50,23 +52,17 @@ async def cmd_remind(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
         await reply_html(msg, f"⚠️ {esc(str(exc))}")
         return
 
-    when_str = format_local(
-        reminder.due_at_utc,
-        services.settings.tz,
-        services.settings.timezone_name,
-    )
+    when_html = tg_time(reminder.due_at_utc, services.settings)
     heading = (
-        f"🔔 <b>Reminder #{reminder.id} scheduled</b>"
+        f"✅ <b>Reminder #{reminder.id} scheduled</b>"
         if created
         else f"ℹ️ <b>Reminder #{reminder.id} already scheduled</b>"
     )
-    text = "\n".join(
-        [
-            heading,
-            f"Task: <b>#{task.id}</b> — {esc(task.title)}",
-            f"When: <b>{esc(when_str)}</b>",
-            f"Cancel anytime with <code>/cancelreminder {reminder.id}</code>.",
-        ]
+    text = (
+        f"{heading}\n\n"
+        f"<blockquote>Task #{task.id}: <b>{esc(truncate_plain(task.title, 70))}</b>\n"
+        f"When: {when_html}</blockquote>\n\n"
+        f"<i>Cancel anytime with /cancelreminder {reminder.id}</i>"
     )
     await reply_html(msg, text)
 
@@ -110,7 +106,7 @@ async def cmd_cancelreminder(update: Update, context: ContextTypes.DEFAULT_TYPE)
     if changed:
         await reply_html(
             msg,
-            f"✖ <b>Reminder #{reminder.id}</b> for Task #{reminder.task_id} has been canceled.",
+            f"✅ <b>Reminder #{reminder.id} canceled</b>\n<blockquote>Task #{reminder.task_id}</blockquote>",
         )
     else:
         await reply_html(

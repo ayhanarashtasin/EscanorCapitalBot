@@ -10,8 +10,8 @@ from company_assistant.commands import build_help_text
 from company_assistant.handlers import get_services, guard_command, reply_html
 from company_assistant.services.privacy import build_privacy_summary
 from company_assistant.services.tasks import TaskError
-from company_assistant.time_utils import TimeParseError, format_local, to_epoch
-from company_assistant.ui import esc, format_task_card, task_card_keyboard
+from company_assistant.time_utils import TimeParseError, to_epoch
+from company_assistant.ui import esc, format_task_card, task_card_keyboard, tg_time
 
 logger = logging.getLogger(__name__)
 
@@ -25,12 +25,15 @@ async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     text = "\n".join(
         [
             "<b>Company Assistant is ready in this group.</b>",
+            "<i>Tasks, numbered links, and reminders — scoped to this workspace only.</i>",
             "",
-            f"• Add a task: <code>/todo{mention} Complete landing page</code> (or <code>/task</code>)",
-            "• View active tasks / archive: <code>/tasks</code> · <code>/done 1</code> · <code>/archive</code>",
-            f"• Manage numbered links: <code>/addlink{mention} Docs https://example.com</code> · <code>/links</code> · <code>/removelink 1</code>",
-            "• Register yourself for assignments: <code>/whoami</code>",
-            "• Full command list: <code>/help</code>",
+            "<blockquote>"
+            f"• Add a task: <code>/todo{mention} Complete landing page</code> (or <code>/task</code>)\n"
+            "• Active tasks &amp; archive: <code>/tasks</code> · <code>/done 1</code> · <code>/archive</code>\n"
+            f"• Numbered links: <code>/addlink{mention} Docs https://example.com</code> · <code>/links</code> · <code>/removelink 1</code>\n"
+            "• Register for assignments: <code>/whoami</code>\n"
+            "• Full command reference: <code>/help</code>"
+            "</blockquote>",
         ]
     )
     await reply_html(update.effective_message, text)
@@ -103,11 +106,9 @@ async def handle_reply_prompt(update: Update, context: ContextTypes.DEFAULT_TYPE
         )
 
     details = await services.task_service.get_task_details(actor.chat_id, updated.id)
-    due_str = format_local(
-        updated.due_at_utc or now_ts, services.settings.tz, services.settings.timezone_name
-    )
+    due_html = tg_time(updated.due_at_utc or now_ts, services.settings)
     overdue_note = " (⚠️ already overdue)" if is_past else ""
-    header = f"📅 <b>Deadline updated for Task #{updated.id}:</b> {esc(due_str)}{overdue_note}"
+    header = f"✅ <b>Task #{updated.id} deadline updated:</b> {due_html}{overdue_note}"
     await reply_html(
         msg,
         format_task_card(details, services.settings, now_ts, header=header),

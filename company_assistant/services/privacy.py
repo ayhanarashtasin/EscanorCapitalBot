@@ -33,10 +33,8 @@ class ErasureStats:
 
 def build_privacy_summary(settings: Settings) -> str:
     """Render concise /privacy notice shown in the approved company group."""
-    return "\n".join(
+    details = "\n".join(
         [
-            "<b>Company Assistant — Data &amp; Privacy Notice</b>",
-            "",
             "• <b>What is stored:</b> Tasks, saved project links, task reminders, known member IDs/names/usernames from explicit bot interactions, and minimal action audit records.",
             "• <b>What is NOT collected:</b> Ordinary group chat messages, private DMs, contacts, attachments, or message history. Bot privacy mode stays enabled.",
             "• <b>No AI / third parties:</b> No data is sent to any LLM or external productivity SaaS. Stored URLs are never fetched by the bot.",
@@ -45,6 +43,11 @@ def build_privacy_summary(settings: Settings) -> str:
             "• <b>Export &amp; erasure:</b> Contact a configured workspace admin to request an admin-CLI data export or personal-data redaction/erasure. Local erasure does not automatically delete past messages already sent in Telegram.",
             "• Full policy template: see <code>PRIVACY.md</code> in the bot repository.",
         ]
+    )
+    return (
+        "<b>Company Assistant — Data &amp; Privacy Notice</b>\n"
+        "<i>Workspace-only bot · No AI · Group privacy mode enabled</i>\n\n"
+        f"<blockquote expandable>{details}</blockquote>"
     )
 
 

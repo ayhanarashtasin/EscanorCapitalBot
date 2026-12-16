@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 import html
+from typing import TYPE_CHECKING
 
-from telegram import InlineKeyboardButton, InlineKeyboardMarkup
+from telegram import CopyTextButton, InlineKeyboardButton, InlineKeyboardMarkup
 
 from company_assistant.config import Settings
 from company_assistant.models import (
@@ -19,8 +20,12 @@ from company_assistant.services.search import SearchPageResult
 from company_assistant.services.tasks import PageResult, TaskDetails
 from company_assistant.time_utils import format_local, format_local_short
 
+if TYPE_CHECKING:
+    from company_assistant.auth import AuthorizedActor
+
 MAX_MESSAGE_LEN = 3900
 MAX_CALLBACK_BYTES = 64
+MAX_COPY_TEXT_LEN = 256
 
 _STATUS_LABELS = {
     TaskStatus.OPEN: "Open",
@@ -29,8 +34,8 @@ _STATUS_LABELS = {
 }
 
 _STATUS_ICONS = {
-    TaskStatus.OPEN: "🟦",
-    TaskStatus.IN_PROGRESS: "🟨",
+    TaskStatus.OPEN: "○",
+    TaskStatus.IN_PROGRESS: "⏳",
     TaskStatus.DONE: "✅",
 }
 
@@ -43,7 +48,7 @@ _PRIORITY_LABELS = {
 _PRIORITY_BADGES = {
     TaskPriority.LOW: " · Low",
     TaskPriority.NORMAL: "",
-    TaskPriority.HIGH: " · 🔴 High",
+    TaskPriority.HIGH: " · High",
 }
 
 
@@ -60,6 +65,17 @@ def truncate_plain(text: str, max_len: int) -> str:
     return text[: max_len - 1].rstrip() + "…"
 
 
+def _escape_truncated(text: str, max_escaped_len: int) -> str:
+    """Truncate plain text and HTML-escape so the escaped output fits within max_escaped_len."""
+    limit = min(len(text), max_escaped_len)
+    while limit > 0:
+        escaped = esc(truncate_plain(text, limit))
+        if len(escaped) <= max_escaped_len:
+            return escaped
+        limit = max(0, limit - max(1, len(escaped) - max_escaped_len))
+    return ""
+
+
 def cb_data(value: str) -> str:
     """Validate Telegram's strict 1..64 UTF-8 byte callback_data constraint."""
     encoded = value.encode("utf-8")
@@ -68,6 +84,16 @@ def cb_data(value: str) -> str:
             f"Invalid callback_data length ({len(encoded)} bytes; must be 1..{MAX_CALLBACK_BYTES}): {value!r}"
         )
     return value
+
+
+def tg_time(unix_ts: int, settings: Settings, *, short: bool = False, fmt: str = "wDT") -> str:
+    """Format a timestamp with Bot API 9.5+ <tg-time> while keeping a readable local fallback."""
+    fallback = (
+        format_local_short(unix_ts, settings.tz, settings.timezone_name)
+        if short
+        else format_local(unix_ts, settings.tz, settings.timezone_name)
+    )
+    return f'<tg-time unix="{int(unix_ts)}" format="{fmt}">{esc(fallback)}</tg-time>'
 
 
 def format_member_plain(member: Member | None, user_id: int | None) -> str:
@@ -103,10 +129,53 @@ def _fit_lines(lines: list[str], *, max_len: int = MAX_MESSAGE_LEN) -> str:
     return "\n".join(out)
 
 
-def _wrap_blockquote(body_lines: list[str], *, max_len: int = MAX_MESSAGE_LEN - 250) -> str:
+def _wrap_blockquote(
+    body_lines: list[str],
+    *,
+    expandable: bool = False,
+    max_len: int = MAX_MESSAGE_LEN - 250,
+) -> str:
     """Wrap pre-escaped HTML lines inside a Telegram blockquote, guarding length cleanly."""
     inner = _fit_lines(body_lines, max_len=max_len)
-    return f"<blockquote>{inner}</blockquote>"
+    tag = "blockquote expandable" if expandable else "blockquote"
+    return f"<{tag}>{inner}</blockquote>"
+
+
+def format_whoami(actor: AuthorizedActor) -> str:
+    role = "Configured Bot Admin" if actor.is_admin else "Group Member"
+    uname_html = f"@{esc(actor.username)}" if actor.username else "<i>not set</i>"
+    body = [
+        f"Name: <b>{esc(actor.display_name)}</b>",
+        f"Username: {uname_html}",
+        f"User ID: <code>{actor.user_id}</code>",
+    ]
+    return (
+        f"<b>Registered Member</b>\n{role}\n\n"
+        f"{_wrap_blockquote(body)}\n\n"
+        "<i>You can now be assigned tasks by name, user ID, or button.</i>"
+    )
+
+
+def whoami_keyboard(user_id: int) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        [[InlineKeyboardButton("Copy user ID", copy_text=CopyTextButton(text=str(user_id)))]]
+    )
+
+
+def format_confirm_delete(
+    kind_label: str,
+    item_id: int,
+    title: str,
+    actor_name: str,
+    *,
+    extra_note: str | None = None,
+) -> str:
+    note = f"{extra_note} " if extra_note else ""
+    return (
+        f"<b>Delete {esc(kind_label)} #{item_id}?</b>\n\n"
+        f"{_wrap_blockquote([_escape_truncated(title, 220)])}\n\n"
+        f"<i>{esc(note)}Only {esc(actor_name)} can confirm (expires in 5 min).</i>"
+    )
 
 
 def format_task_card(
@@ -127,25 +196,27 @@ def format_task_card(
         if task.assigned_to is None
         else esc(format_member_plain(details.assignee, task.assigned_to))
     )
-    deadline_text = (
-        "Not set"
-        if task.due_at_utc is None
-        else esc(format_local(task.due_at_utc, settings.tz, settings.timezone_name))
-    )
+    deadline_html = "Not set" if task.due_at_utc is None else tg_time(task.due_at_utc, settings)
     creator_text = (
         esc(format_member_plain(details.creator, task.created_by))
         if task.created_by is not None
         else "Redacted"
     )
 
-    heading = header or f"{_STATUS_ICONS[task.status]} <b>Task #{task.id}</b>"
+    heading = (
+        header
+        or f"{_STATUS_ICONS[task.status]} <b>Task #{task.id}</b> — {esc(truncate_plain(task.title, 56))}"
+    )
     body: list[str] = [f"<b>{esc(task.title)}</b>"]
 
+    long_description: str | None = None
     if include_description and task.description:
-        body.append("")
-        body.append(esc(truncate_plain(task.description, 2400)))
+        if len(task.description) > 220:
+            long_description = _escape_truncated(task.description, 2200)
+        else:
+            body.append(f"<i>{esc(task.description)}</i>")
     elif task.description:
-        preview = truncate_plain(task.description.replace("\n", " "), 140)
+        preview = truncate_plain(task.description.replace("\n", " "), 120)
         body.append(f"<i>{esc(preview)}</i>")
 
     body.extend(
@@ -154,21 +225,24 @@ def format_task_card(
             f"Status: <b>{status_label}</b>",
             f"Assigned to: {assigned_text}",
             f"Priority: {_PRIORITY_LABELS[task.priority]}",
-            f"Deadline: {deadline_text}",
+            f"Deadline: {deadline_html}",
             f"Created by: {creator_text}",
         ]
     )
 
     if task.status == TaskStatus.DONE and task.completed_at_utc is not None:
-        comp_at = esc(format_local(task.completed_at_utc, settings.tz, settings.timezone_name))
+        comp_at = tg_time(task.completed_at_utc, settings)
         comp_by = (
             esc(format_member_plain(details.completed_by, task.completed_by))
-            if task.completed_by is not None
+            if details.completed_by is not None
             else "Unknown"
         )
         body.append(f"Completed: {comp_at} by {comp_by}")
 
-    return f"{heading}\n\n{_wrap_blockquote(body)}"
+    parts = [heading, _wrap_blockquote(body)]
+    if long_description is not None:
+        parts.append(f"<blockquote expandable>{long_description}</blockquote>")
+    return "\n\n".join(parts)
 
 
 def task_card_keyboard(task: Task, *, expanded: bool = False) -> InlineKeyboardMarkup:
@@ -176,46 +250,64 @@ def task_card_keyboard(task: Task, *, expanded: bool = False) -> InlineKeyboardM
     if task.status == TaskStatus.OPEN:
         rows.append(
             [
-                InlineKeyboardButton("▶ Start", callback_data=cb_data(f"t:s:{task.id}")),
-                InlineKeyboardButton("✅ Complete", callback_data=cb_data(f"t:d:{task.id}")),
+                InlineKeyboardButton(
+                    "Start", callback_data=cb_data(f"t:s:{task.id}"), style="primary"
+                ),
+                InlineKeyboardButton(
+                    "Complete", callback_data=cb_data(f"t:d:{task.id}"), style="success"
+                ),
             ]
         )
     elif task.status == TaskStatus.IN_PROGRESS:
         rows.append(
             [
-                InlineKeyboardButton("✅ Complete", callback_data=cb_data(f"t:d:{task.id}")),
+                InlineKeyboardButton(
+                    "Complete", callback_data=cb_data(f"t:d:{task.id}"), style="success"
+                ),
             ]
         )
     else:
         rows.append(
             [
-                InlineKeyboardButton("↩ Reopen", callback_data=cb_data(f"t:r:{task.id}")),
+                InlineKeyboardButton(
+                    "Reopen", callback_data=cb_data(f"t:r:{task.id}"), style="primary"
+                ),
             ]
         )
 
-    rows.append(
-        [
-            InlineKeyboardButton("👤 Assign", callback_data=cb_data(f"t:a:{task.id}:1")),
-            InlineKeyboardButton("📅 Deadline", callback_data=cb_data(f"t:dl:{task.id}")),
-        ]
-    )
+    secondary_row = [
+        InlineKeyboardButton("Assign", callback_data=cb_data(f"t:a:{task.id}:1")),
+        InlineKeyboardButton("Deadline", callback_data=cb_data(f"t:dl:{task.id}")),
+    ]
+    if expanded:
+        secondary_row.append(
+            InlineKeyboardButton("Refresh", callback_data=cb_data(f"t:v:{task.id}"))
+        )
+    rows.append(secondary_row)
 
     if expanded:
         rows.append(
             [
-                InlineKeyboardButton("Low", callback_data=cb_data(f"t:p:{task.id}:L")),
-                InlineKeyboardButton("Normal", callback_data=cb_data(f"t:p:{task.id}:N")),
-                InlineKeyboardButton("High", callback_data=cb_data(f"t:p:{task.id}:H")),
+                InlineKeyboardButton(
+                    f"✓ {label}" if task.priority == prio else label,
+                    callback_data=cb_data(f"t:p:{task.id}:{code}"),
+                )
+                for prio, code, label in (
+                    (TaskPriority.LOW, "L", "Low"),
+                    (TaskPriority.NORMAL, "N", "Normal"),
+                    (TaskPriority.HIGH, "H", "High"),
+                )
             ]
         )
         rows.append(
             [
-                InlineKeyboardButton("🗑 Delete", callback_data=cb_data(f"t:del:{task.id}")),
-                InlineKeyboardButton("🔄 Refresh", callback_data=cb_data(f"t:v:{task.id}")),
+                InlineKeyboardButton(
+                    "Delete task", callback_data=cb_data(f"t:del:{task.id}"), style="danger"
+                )
             ]
         )
     else:
-        rows.append([InlineKeyboardButton("📋 Details", callback_data=cb_data(f"t:v:{task.id}"))])
+        rows.append([InlineKeyboardButton("Details", callback_data=cb_data(f"t:v:{task.id}"))])
 
     return InlineKeyboardMarkup(rows)
 
@@ -229,18 +321,18 @@ def format_task_list(
     empty_message: str,
 ) -> str:
     if page_result.total == 0:
-        return f"<b>📋 {esc(title)}</b>\n\n<blockquote>{esc(empty_message)}</blockquote>"
+        return f"<b>{esc(title)}</b>\n\n<blockquote>{esc(empty_message)}</blockquote>"
 
     header = (
-        f"<b>📋 {esc(title)}</b>  "
-        f"<i>({page_result.total} total · Page {page_result.page}/{page_result.total_pages})</i>"
+        f"<b>{esc(title)}</b>\n"
+        f"{page_result.total} total · Page {page_result.page}/{page_result.total_pages}"
     )
     entries: list[str] = []
     for task in page_result.items:
         icon = _STATUS_ICONS[task.status]
         prio = _PRIORITY_BADGES[task.priority]
         overdue = (
-            " · ⚠️ <b>Overdue</b>"
+            " · ⚠️ Overdue"
             if task.status != TaskStatus.DONE
             and task.due_at_utc is not None
             and task.due_at_utc < now_ts
@@ -251,18 +343,17 @@ def format_task_list(
         meta: list[str] = []
         if task.assigned_to is not None:
             meta.append(
-                format_member_plain(page_result.members.get(task.assigned_to), task.assigned_to)
+                esc(
+                    format_member_plain(page_result.members.get(task.assigned_to), task.assigned_to)
+                )
             )
         if task.due_at_utc is not None:
-            meta.append(
-                f"Due {format_local_short(task.due_at_utc, settings.tz, settings.timezone_name)}"
-            )
+            meta.append(f"Due {tg_time(task.due_at_utc, settings, short=True, fmt='DT')}")
         if not meta:
             meta.append(_STATUS_LABELS[task.status])
 
         entries.append(
-            f"{icon} <b>#{task.id}</b> {esc(short_title)}{prio}{overdue}\n"
-            f"    <i>{esc(' · '.join(meta))}</i>"
+            f"{icon} <b>#{task.id}</b> {esc(short_title)}{prio}{overdue}\n    {' · '.join(meta)}"
         )
 
     footer = "<i>Tap a task # below to open · /done &lt;id&gt; to archive</i>"
@@ -280,12 +371,12 @@ def _pagination_row(
     row: list[InlineKeyboardButton] = []
     if page > 1:
         row.append(
-            InlineKeyboardButton("« Prev", callback_data=cb_data(f"{prefix}:{page - 1}{suffix}"))
+            InlineKeyboardButton("← Prev", callback_data=cb_data(f"{prefix}:{page - 1}{suffix}"))
         )
     row.append(InlineKeyboardButton(f"{page}/{total_pages}", callback_data=cb_data("noop")))
     if page < total_pages:
         row.append(
-            InlineKeyboardButton("Next »", callback_data=cb_data(f"{prefix}:{page + 1}{suffix}"))
+            InlineKeyboardButton("Next →", callback_data=cb_data(f"{prefix}:{page + 1}{suffix}"))
         )
     return row
 
@@ -326,22 +417,29 @@ def assign_picker_keyboard(
     total_pages: int,
 ) -> InlineKeyboardMarkup:
     rows: list[list[InlineKeyboardButton]] = []
+    pair: list[InlineKeyboardButton] = []
     for m in members:
-        label = truncate_plain(format_member_plain(m, m.user_id), 40)
-        rows.append(
-            [InlineKeyboardButton(label, callback_data=cb_data(f"t:as:{task_id}:{m.user_id}"))]
+        label = truncate_plain(format_member_plain(m, m.user_id), 26)
+        pair.append(
+            InlineKeyboardButton(label, callback_data=cb_data(f"t:as:{task_id}:{m.user_id}"))
         )
+        if len(pair) == 2:
+            rows.append(pair)
+            pair = []
+    if pair:
+        rows.append(pair)
+
     nav = _pagination_row(f"t:a:{task_id}", page, total_pages)
     if nav:
         rows.append(nav)
-    rows.append([InlineKeyboardButton("↩ Back to task", callback_data=cb_data(f"t:v:{task_id}"))])
+    rows.append([InlineKeyboardButton("← Back to task", callback_data=cb_data(f"t:v:{task_id}"))])
     return InlineKeyboardMarkup(rows)
 
 
 def format_link_saved(link: Link, *, created: bool, position: int | None = None) -> str:
     num = position if position is not None else link.id
     heading = (
-        f"🔗 <b>Link #{num} saved</b>" if created else f"ℹ️ <b>Already saved as Link #{num}</b>"
+        f"✅ <b>Link #{num} saved</b>" if created else f"ℹ️ <b>Already saved as Link #{num}</b>"
     )
     body = [f'<a href="{esc(link.url)}"><b>{esc(link.title)}</b></a>']
     return (
@@ -352,12 +450,19 @@ def format_link_saved(link: Link, *, created: bool, position: int | None = None)
 
 def link_saved_keyboard(link: Link, *, position: int | None = None) -> InlineKeyboardMarkup:
     num = position if position is not None else link.id
+    primary_row = [InlineKeyboardButton(f"Open #{num}", url=link.url, style="primary")]
+    if 1 <= len(link.url) <= MAX_COPY_TEXT_LEN:
+        primary_row.append(
+            InlineKeyboardButton("Copy URL", copy_text=CopyTextButton(text=link.url))
+        )
     return InlineKeyboardMarkup(
         [
+            primary_row,
             [
-                InlineKeyboardButton(f"Open #{num}", url=link.url),
-                InlineKeyboardButton("🗑 Remove", callback_data=cb_data(f"l:del:{link.id}")),
-            ]
+                InlineKeyboardButton(
+                    "Remove link", callback_data=cb_data(f"l:del:{link.id}"), style="danger"
+                )
+            ],
         ]
     )
 
@@ -365,9 +470,10 @@ def link_saved_keyboard(link: Link, *, position: int | None = None) -> InlineKey
 def format_links_list(page_result: LinkPageResult) -> str:
     if page_result.total == 0:
         return (
-            "<b>🔗 Project Links</b>\n\n"
-            "<blockquote>No project links saved yet.\n"
-            "Add one with <code>/addlink Title https://example.com</code></blockquote>"
+            "<b>Project Links</b>\n"
+            "No saved links yet\n\n"
+            "<blockquote>Add one with <code>/addlink Title https://example.com</code> "
+            "or reply to any URL.</blockquote>"
         )
 
     page_meta = (
@@ -375,7 +481,7 @@ def format_links_list(page_result: LinkPageResult) -> str:
         if page_result.total_pages > 1
         else f"{page_result.total} saved"
     )
-    header = f"<b>🔗 Project Links</b>  <i>({page_meta})</i>"
+    header = f"<b>Project Links</b>\n{page_meta}"
 
     entries: list[str] = []
     for offset_idx, lk in enumerate(page_result.items):
@@ -414,13 +520,14 @@ def links_list_keyboard(
 def format_search_results(page_result: SearchPageResult, settings: Settings, now_ts: int) -> str:
     if page_result.total == 0:
         return (
-            f"🔍 <b>Search:</b> <code>{esc(page_result.query)}</code>\n\n"
-            "<blockquote>No matching tasks or links found.</blockquote>"
+            f"<b>Search</b> · <code>{esc(page_result.query)}</code>\n\n"
+            "<blockquote>No matching tasks or links found.\n"
+            "Try another keyword with <code>/search &lt;query&gt;</code>.</blockquote>"
         )
 
     header = (
-        f"🔍 <b>Search:</b> <code>{esc(page_result.query)}</code>  "
-        f"<i>({page_result.total} found · Page {page_result.page}/{page_result.total_pages})</i>"
+        f"<b>Search</b> · <code>{esc(page_result.query)}</code>\n"
+        f"{page_result.total} found · Page {page_result.page}/{page_result.total_pages}"
     )
     entries: list[str] = []
     for item in page_result.items:
@@ -435,12 +542,12 @@ def format_search_results(page_result: SearchPageResult, settings: Settings, now
             )
             entries.append(
                 f"{_STATUS_ICONS[t.status]} <b>Task #{t.id}</b> — {esc(truncate_plain(t.title, 65))}\n"
-                f"    <i>{_STATUS_LABELS[t.status]}{overdue}</i>"
+                f"    {_STATUS_LABELS[t.status]}{overdue}"
             )
         elif item.kind == "link" and item.link is not None:
             lk = item.link
             entries.append(
-                f'🔗 <b>Link #{lk.id}</b> — <a href="{esc(lk.url)}"><b>{esc(truncate_plain(lk.title, 65))}</b></a>'
+                f'<b>Link #{lk.id}</b> — <a href="{esc(lk.url)}"><b>{esc(truncate_plain(lk.title, 65))}</b></a>'
             )
     return f"{header}\n\n{_wrap_blockquote(entries)}"
 
@@ -464,7 +571,7 @@ def search_results_keyboard(
         elif item.kind == "link" and item.link is not None:
             link_btns.append(
                 InlineKeyboardButton(
-                    truncate_plain(f"🔗 {item.title}", 24),
+                    truncate_plain(f"#{item.id} {item.title}", 24),
                     url=item.link.url,
                 )
             )
@@ -491,15 +598,15 @@ def format_members_list(
 ) -> str:
     if total == 0:
         return (
-            "<b>👥 Known Group Members</b>\n\n"
-            "<blockquote>No members registered yet.\n"
-            "Ask team members to run <code>/whoami</code>.</blockquote>"
+            "<b>Known Group Members</b>\n"
+            "No members registered yet\n\n"
+            "<blockquote>Ask team members to run <code>/whoami</code> once so tasks can be assigned to them.</blockquote>"
         )
-    header = f"<b>👥 Known Group Members</b>  <i>({total} known · Page {page}/{total_pages})</i>"
+    header = f"<b>Known Group Members</b>\n{total} known · Page {page}/{total_pages}"
     entries = []
     for m in members:
         uname = f" @{esc(m.username)}" if m.username else ""
-        entries.append(f"• <b>{esc(m.display_name)}</b>{uname}  <code>{m.user_id}</code>")
+        entries.append(f"• <b>{esc(m.display_name)}</b>{uname} · <code>{m.user_id}</code>")
     footer = "<i>Observed bot participants only (not a full Telegram group roster).</i>"
     return f"{header}\n\n{_wrap_blockquote(entries)}\n\n{footer}"
 
@@ -522,23 +629,23 @@ def format_reminders_list(
     scope_note = "all group reminders" if is_admin_view else "your reminders"
     if page_result.total == 0:
         return (
-            f"<b>🔔 Upcoming Reminders</b>  <i>({scope_note})</i>\n\n"
+            f"<b>Upcoming Reminders</b>\n{scope_note}\n\n"
             "<blockquote>No pending reminders.\n"
             "Schedule one with <code>/remind &lt;task_id&gt; in 30m</code>.</blockquote>"
         )
     header = (
-        f"<b>🔔 Upcoming Reminders</b>  "
-        f"<i>({page_result.total} total · Page {page_result.page}/{page_result.total_pages})</i>"
+        f"<b>Upcoming Reminders</b>\n"
+        f"{scope_note} · {page_result.total} total · Page {page_result.page}/{page_result.total_pages}"
     )
     entries: list[str] = []
     for rem, task in page_result.items:
-        when = esc(format_local(rem.due_at_utc, settings.tz, settings.timezone_name))
+        when_html = tg_time(rem.due_at_utc, settings)
         task_label = (
             f"Task #{rem.task_id}: {esc(truncate_plain(task.title, 55))}"
             if task
             else f"Task #{rem.task_id}"
         )
-        entries.append(f"🔔 <b>Reminder #{rem.id}</b> — {when}\n    <i>{task_label}</i>")
+        entries.append(f"<b>Reminder #{rem.id}</b> — {when_html}\n    {task_label}")
     footer = "<i>Use /cancelreminder &lt;id&gt; to cancel</i>"
     return f"{header}\n\n{_wrap_blockquote(entries)}\n\n{footer}"
 
@@ -556,13 +663,19 @@ def reminders_list_keyboard(
     return InlineKeyboardMarkup([nav]) if nav else None
 
 
-def confirm_delete_keyboard(token: str) -> InlineKeyboardMarkup:
+def confirm_delete_keyboard(
+    token: str,
+    *,
+    confirm_label: str = "Delete",
+) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         [
             [
-                InlineKeyboardButton("✅ Confirm delete", callback_data=cb_data(f"cf:y:{token}")),
-                InlineKeyboardButton("✖ Cancel", callback_data=cb_data(f"cf:n:{token}")),
-            ]
+                InlineKeyboardButton(
+                    confirm_label, callback_data=cb_data(f"cf:y:{token}"), style="danger"
+                )
+            ],
+            [InlineKeyboardButton("Cancel", callback_data=cb_data(f"cf:n:{token}"))],
         ]
     )
 

@@ -100,21 +100,29 @@ def format_reminder_notification(
     settings: Settings,
 ) -> str:
     """Format a concise group reminder with stable reminder ID for traceability."""
-    parts = [f"🔔 <b>Reminder #{reminder.id}</b>: Task #{task.id} — {html.escape(task.title)}"]
     if task.assigned_to is not None:
-        parts.append(f"Assigned to {_format_member_reference(assignee, task.assigned_to)}")
+        target_line = f"Assigned to {_format_member_reference(assignee, task.assigned_to)}"
     elif task.created_by is not None:
-        parts.append(
-            f"Unassigned (created by {_format_member_reference(creator, task.created_by)})"
+        target_line = (
+            f"Created by {_format_member_reference(creator, task.created_by)} (unassigned)"
         )
     else:
-        parts.append("Unassigned")
+        target_line = "Unassigned"
 
+    body = [f"<b>{html.escape(task.title)}</b>"]
     if task.due_at_utc is not None:
-        parts.append(
-            f"Due {html.escape(format_local_short(task.due_at_utc, settings.tz, settings.timezone_name))}"
+        due_fallback = html.escape(
+            format_local_short(task.due_at_utc, settings.tz, settings.timezone_name)
         )
-    return " | ".join(parts)
+        body.append(
+            f'Due: <tg-time unix="{int(task.due_at_utc)}" format="wDT">{due_fallback}</tg-time>'
+        )
+
+    return (
+        f"⏰ <b>Reminder #{reminder.id} · Task #{task.id}</b>\n"
+        f"{target_line}\n\n"
+        f"<blockquote>{chr(10).join(body)}</blockquote>"
+    )
 
 
 class ReminderService:
@@ -457,8 +465,7 @@ class ReminderService:
             top_limit=5,
         )
 
-        lines = [
-            f"📋 <b>Daily Task Digest — {html.escape(date_key)} ({html.escape(self._settings.timezone_name)})</b>",
+        stats_lines = [
             f"• Pending: <b>{summary['pending']}</b>",
             f"• Due today: <b>{summary['due_today']}</b>",
             f"• Overdue: <b>{summary['overdue']}</b>",
@@ -466,20 +473,33 @@ class ReminderService:
         ]
         top_tasks: list[Task] = summary["top_tasks"]  # type: ignore[assignment]
         if top_tasks:
-            lines.append("")
-            lines.append("<b>Top open tasks:</b>")
+            stats_lines.append("")
+            stats_lines.append("<b>Top open tasks:</b>")
             for t in top_tasks:
                 due_part = ""
                 if t.due_at_utc is not None:
-                    flag = " ⚠️ OVERDUE" if t.due_at_utc < now_ts else ""
-                    due_part = f" — Due {html.escape(format_local(t.due_at_utc, self._settings.tz, self._settings.timezone_name))}{flag}"
-                lines.append(f"• #{t.id} {html.escape(t.title[:80])}{due_part}")
+                    flag = " · ⚠️ Overdue" if t.due_at_utc < now_ts else ""
+                    due_fb = html.escape(
+                        format_local(t.due_at_utc, self._settings.tz, self._settings.timezone_name)
+                    )
+                    due_part = (
+                        f' — Due <tg-time unix="{int(t.due_at_utc)}" format="wDT">{due_fb}</tg-time>'
+                        f"{flag}"
+                    )
+                stats_lines.append(f"• #{t.id} {html.escape(t.title[:80])}{due_part}")
         else:
-            lines.append("\nNo pending tasks right now.")
+            stats_lines.append("")
+            stats_lines.append("<i>No pending tasks right now.</i>")
+
+        digest_text = (
+            f"<b>Daily Task Digest — {html.escape(date_key)}</b>\n"
+            f"Timezone: {html.escape(self._settings.timezone_name)}\n\n"
+            f"<blockquote>{chr(10).join(stats_lines)}</blockquote>"
+        )
 
         msg = await sender.send_message(
             chat_id=chat_id,
-            text="\n".join(lines),
+            text=digest_text,
             parse_mode=ParseMode.HTML,
             link_preview_options=LinkPreviewOptions(is_disabled=True),
         )

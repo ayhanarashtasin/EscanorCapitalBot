@@ -13,7 +13,13 @@ from company_assistant.handlers import (
 )
 from company_assistant.services.tasks import ValidationError
 from company_assistant.time_utils import to_epoch
-from company_assistant.ui import esc, format_members_list, members_list_keyboard
+from company_assistant.ui import (
+    esc,
+    format_members_list,
+    format_whoami,
+    members_list_keyboard,
+    whoami_keyboard,
+)
 
 
 async def cmd_whoami(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -33,21 +39,11 @@ async def cmd_whoami(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
             now_ts=to_epoch(services.clock()),
         )
 
-    role = "Configured Bot Admin" if actor.is_admin else "Group Member"
-    uname_line = (
-        f"Username: @{esc(actor.username)}" if actor.username else "Username: <i>not set</i>"
+    await reply_html(
+        update.effective_message,
+        format_whoami(actor),
+        reply_markup=whoami_keyboard(actor.user_id),
     )
-    text = "\n".join(
-        [
-            "👤 <b>Registered Member Identity</b>",
-            f"Name: {esc(actor.display_name)}",
-            uname_line,
-            f"Numeric User ID: <code>{actor.user_id}</code>",
-            f"Role: {role}",
-            "<i>You can now be assigned tasks by name, numeric ID, or button.</i>",
-        ]
-    )
-    await reply_html(update.effective_message, text)
 
 
 async def cmd_members(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:

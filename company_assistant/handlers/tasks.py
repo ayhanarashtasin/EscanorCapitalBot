@@ -13,15 +13,17 @@ from company_assistant.handlers import (
     reply_html,
 )
 from company_assistant.services.tasks import TaskError, ValidationError
-from company_assistant.time_utils import TimeParseError, format_local, to_epoch
+from company_assistant.time_utils import TimeParseError, to_epoch
 from company_assistant.ui import (
     confirm_delete_keyboard,
     esc,
+    format_confirm_delete,
     format_member_mention,
     format_task_card,
     format_task_list,
     task_card_keyboard,
     task_list_keyboard,
+    tg_time,
 )
 
 
@@ -245,7 +247,7 @@ async def cmd_assign(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
     now_ts = to_epoch(services.clock())
     mention = format_member_mention(target_member, target_member.user_id)
     header = (
-        f"👤 <b>Task #{updated.id} assigned to {mention}</b>"
+        f"✅ <b>Task #{updated.id} assigned to {mention}</b>"
         if changed
         else f"ℹ️ <b>Task #{updated.id} is already assigned to {mention}</b>"
     )
@@ -276,7 +278,7 @@ async def cmd_inprogress(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     details = await services.task_service.get_task_details(actor.chat_id, updated.id)
     now_ts = to_epoch(services.clock())
     header = (
-        f"🟨 <b>Task #{updated.id} marked In Progress</b>"
+        f"⏳ <b>Task #{updated.id} marked In Progress</b>"
         if changed
         else f"ℹ️ <b>Task #{updated.id} is already In Progress</b>"
     )
@@ -342,7 +344,7 @@ async def cmd_reopen(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
     details = await services.task_service.get_task_details(actor.chat_id, updated.id)
     now_ts = to_epoch(services.clock())
     header = (
-        f"↩ <b>Task #{updated.id} reopened</b> (canceled reminders are not recreated automatically)"
+        f"○ <b>Task #{updated.id} reopened</b> (canceled reminders are not recreated automatically)"
         if changed
         else f"ℹ️ <b>Task #{updated.id} is already open</b>"
     )
@@ -377,11 +379,9 @@ async def cmd_deadline(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
 
     details = await services.task_service.get_task_details(actor.chat_id, updated.id)
     now_ts = to_epoch(services.clock())
-    due_str = format_local(
-        updated.due_at_utc or now_ts, services.settings.tz, services.settings.timezone_name
-    )
+    due_html = tg_time(updated.due_at_utc or now_ts, services.settings)
     overdue_flag = " — ⚠️ <b>already overdue</b>" if is_past else ""
-    header = f"📅 <b>Deadline set for Task #{updated.id}:</b> {esc(due_str)}{overdue_flag}"
+    header = f"✅ <b>Deadline set for Task #{updated.id}:</b> {due_html}{overdue_flag}"
     await reply_html(
         msg,
         format_task_card(details, services.settings, now_ts, header=header),
@@ -412,7 +412,7 @@ async def cmd_edit(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     await reply_html(
         msg,
         format_task_card(
-            details, services.settings, now_ts, header=f"✏️ <b>Task #{updated.id} updated</b>"
+            details, services.settings, now_ts, header=f"✅ <b>Task #{updated.id} updated</b>"
         ),
         reply_markup=task_card_keyboard(updated),
     )
@@ -440,7 +440,7 @@ async def cmd_priority(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
     details = await services.task_service.get_task_details(actor.chat_id, updated.id)
     now_ts = to_epoch(services.clock())
     header = (
-        f"🏷 <b>Task #{updated.id} priority set to {updated.priority.value.title()}</b>"
+        f"✅ <b>Task #{updated.id} priority set to {updated.priority.value.title()}</b>"
         if changed
         else f"ℹ️ <b>Task #{updated.id} priority is already {updated.priority.value.title()}</b>"
     )
@@ -468,10 +468,15 @@ async def cmd_delete(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
         await reply_html(msg, f"⚠️ {esc(str(exc))}")
         return
 
-    text = (
-        f"🗑 <b>Confirm deletion of Task #{task.id}</b>\n"
-        f"{esc(task.title)}\n\n"
-        f"Pending reminders for this task will also be canceled. "
-        f"Only <b>{esc(actor.display_name)}</b> can confirm (expires in 5 minutes)."
+    text = format_confirm_delete(
+        "Task",
+        task.id,
+        task.title,
+        actor.display_name,
+        extra_note="Pending reminders for this task will also be canceled.",
     )
-    await reply_html(msg, text, reply_markup=confirm_delete_keyboard(pending.token))
+    await reply_html(
+        msg,
+        text,
+        reply_markup=confirm_delete_keyboard(pending.token, confirm_label="Delete task"),
+    )

@@ -202,7 +202,7 @@ async def test_personal_list_and_search_pagination_bound_to_actor(harness: BotHa
     # Alice opens /mytasks -> gets Next button bound to ALICE_ID
     await harness.send_command("/mytasks", user_id=ALICE_ID, first_name="Alice", username="alice")
     rows = harness.request.last_message()["reply_markup"]["inline_keyboard"]
-    next_cb = [b["callback_data"] for r in rows for b in r if b["text"] == "Next »"][0]
+    next_cb = [b["callback_data"] for r in rows for b in r if b["text"] == "Next →"][0]
     assert next_cb == f"pg:mytasks:2:{ALICE_ID}"
 
     # Bob tapping Alice's /mytasks pagination is blocked (never sees Alice's personal list as his own)
@@ -218,7 +218,7 @@ async def test_personal_list_and_search_pagination_bound_to_actor(harness: BotHa
         "/search Grabbit", user_id=ALICE_ID, first_name="Alice", username="alice"
     )
     s_rows = harness.request.last_message()["reply_markup"]["inline_keyboard"]
-    s_next = [b["callback_data"] for r in s_rows for b in r if b["text"] == "Next »"][0]
+    s_next = [b["callback_data"] for r in s_rows for b in r if b["text"] == "Next →"][0]
     assert s_next.startswith("sp:")
 
     await harness.press_button(s_next, user_id=BOB_ID, first_name="Bob", username="bob")
@@ -226,3 +226,46 @@ async def test_personal_list_and_search_pagination_bound_to_actor(harness: BotHa
 
     await harness.press_button(s_next, user_id=ALICE_ID, first_name="Alice", username="alice")
     assert "Page 2/2" in harness.request.last_edit()["text"]
+
+
+async def test_native_ui_styles_copy_buttons_and_expandable_blocks(harness: BotHarness) -> None:
+    # /whoami includes a CopyTextButton for the user's numeric ID
+    await harness.send_command("/whoami", user_id=ALICE_ID, first_name="Alice", username="alice")
+    whoami_msg = harness.request.last_message()
+    copy_btn = whoami_msg["reply_markup"]["inline_keyboard"][0][0]
+    assert copy_btn["text"] == "Copy user ID"
+    assert copy_btn["copy_text"] == {"text": str(ALICE_ID)}
+
+    # /help and /privacy use expandable blockquotes
+    await harness.send_command("/help", user_id=ALICE_ID)
+    assert "<blockquote expandable>" in harness.request.last_message()["text"]
+    await harness.send_command("/privacy", user_id=ALICE_ID)
+    assert "<blockquote expandable>" in harness.request.last_message()["text"]
+
+    # Task with long description -> collapsed preview on creation, expandable quote on Details
+    long_desc = "Detailed rollout checklist item " * 12
+    await harness.send_command(f"/task Launch UI refresh\n{long_desc}", user_id=ALICE_ID)
+    card_msg = harness.request.last_message()
+    kb = card_msg["reply_markup"]["inline_keyboard"]
+    styles_row0 = [btn.get("style") for btn in kb[0]]
+    assert styles_row0 == ["primary", "success"]
+
+    await harness.press_button("t:v:1", user_id=ALICE_ID)
+    detail_edit = harness.request.last_edit()
+    assert "<blockquote expandable>" in detail_edit["text"]
+    detail_kb = detail_edit["reply_markup"]["inline_keyboard"]
+    assert detail_kb[-1] == [{"text": "Delete task", "callback_data": "t:del:1", "style": "danger"}]
+
+    # /delete confirmation puts danger Delete task above neutral Cancel
+    await harness.send_command("/delete 1", user_id=ALICE_ID)
+    del_kb = harness.request.last_message()["reply_markup"]["inline_keyboard"]
+    assert del_kb[0][0]["style"] == "danger"
+    assert del_kb[1][0]["text"] == "Cancel"
+    assert "style" not in del_kb[1][0]
+
+    # /addlink includes primary Open button, Copy URL button, and danger Remove link row
+    await harness.send_command("/addlink Portal https://portal.example.com", user_id=ALICE_ID)
+    link_kb = harness.request.last_message()["reply_markup"]["inline_keyboard"]
+    assert link_kb[0][0]["style"] == "primary"
+    assert link_kb[0][1]["copy_text"] == {"text": "https://portal.example.com"}
+    assert link_kb[1][0]["style"] == "danger"

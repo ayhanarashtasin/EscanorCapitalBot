@@ -234,22 +234,23 @@ def build_bot_commands() -> list[BotCommand]:
 def build_help_text(bot_username: str | None = None) -> str:
     """Render clean, categorized HTML help directly from COMMAND_REGISTRY so help never drifts."""
     mention = f"@{html.escape(bot_username)}" if bot_username else "@BotUsername"
-    sections: list[str] = ["<b>📖 Company Assistant — Commands</b>"]
+    sections: list[str] = [
+        "<b>Company Assistant — Commands</b>\n<i>Tap any section below to expand syntax and details.</i>"
+    ]
 
-    categories = (
-        ("📌 Tasks", "Tasks"),
-        ("🔗 Links & Search", "Links & Search"),
-        ("🔔 Reminders", "Reminders"),
-        ("👥 Team & Info", "Team & Info"),
-    )
-    for label, category in categories:
+    categories = ("Tasks", "Links & Search", "Reminders", "Team & Info")
+    for category in categories:
         entries = [
-            f"• <code>{html.escape(spec.usage)}</code>\n  <i>{html.escape(spec.description)}</i>"
+            f"• <code>{html.escape(spec.usage)}</code> — {html.escape(spec.description)}"
             for spec in COMMAND_REGISTRY
             if spec.category == category
         ]
         if entries:
-            sections.append(f"<b>{label}</b>\n<blockquote>" + "\n".join(entries) + "</blockquote>")
+            sections.append(
+                f"<b>{html.escape(category)}</b>\n<blockquote expandable>"
+                + "\n".join(entries)
+                + "</blockquote>"
+            )
 
     tips = "\n".join(
         [
@@ -259,5 +260,5 @@ def build_help_text(bot_username: str | None = None) -> str:
             "• Permissions: creator/admin manages tasks &amp; links; assignee can start, complete, reopen, and set reminders.",
         ]
     )
-    sections.append(f"<b>💡 Quick Tips</b>\n<blockquote>{tips}</blockquote>")
+    sections.append(f"<b>Quick Tips</b>\n<blockquote expandable>{tips}</blockquote>")
     return "\n\n".join(sections)
