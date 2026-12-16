@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import html
-from urllib.parse import urlsplit
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 
@@ -59,18 +58,6 @@ def truncate_plain(text: str, max_len: int) -> str:
     if max_len <= 1:
         return text[:max_len]
     return text[: max_len - 1].rstrip() + "…"
-
-
-def short_host(url: str) -> str:
-    """Extract a clean, compact domain label (collapsing long random subdomains like tunnels)."""
-    host = (urlsplit(url).hostname or "").lower()
-    if host.startswith("www."):
-        host = host[4:]
-    if len(host) > 24:
-        labels = host.split(".")
-        if len(labels) >= 2:
-            host = ".".join(labels[-2:])
-    return host or "link"
 
 
 def cb_data(value: str) -> str:
@@ -356,11 +343,7 @@ def format_link_saved(link: Link, *, created: bool, position: int | None = None)
     heading = (
         f"🔗 <b>Link #{num} saved</b>" if created else f"ℹ️ <b>Already saved as Link #{num}</b>"
     )
-    host = short_host(link.url)
-    body = [
-        f'<a href="{esc(link.url)}"><b>{esc(link.title)}</b></a>',
-        f"<i>{esc(host)}</i>",
-    ]
+    body = [f'<a href="{esc(link.url)}"><b>{esc(link.title)}</b></a>']
     return (
         f"{heading}\n\n{_wrap_blockquote(body)}\n\n"
         "<i>Visible to this group · /links to view all</i>"
@@ -397,11 +380,8 @@ def format_links_list(page_result: LinkPageResult) -> str:
     entries: list[str] = []
     for offset_idx, lk in enumerate(page_result.items):
         num = page_result.start_number + offset_idx
-        host = short_host(lk.url)
-        title = truncate_plain(lk.title, 42)
-        entries.append(
-            f'<b>{num}.</b> <a href="{esc(lk.url)}"><b>{esc(title)}</b></a>  <i>· {esc(host)}</i>'
-        )
+        title = truncate_plain(lk.title, 56)
+        entries.append(f'<b>{num}.</b> <a href="{esc(lk.url)}"><b>{esc(title)}</b></a>')
 
     footer = "<i>Tap a name or button to open · /removelink &lt;n&gt;</i>"
     return f"{header}\n\n{_wrap_blockquote(entries)}\n\n{footer}"
@@ -460,8 +440,7 @@ def format_search_results(page_result: SearchPageResult, settings: Settings, now
         elif item.kind == "link" and item.link is not None:
             lk = item.link
             entries.append(
-                f'🔗 <b>Link #{lk.id}</b> — <a href="{esc(lk.url)}"><b>{esc(truncate_plain(lk.title, 55))}</b></a>'
-                f"  <i>· {esc(short_host(lk.url))}</i>"
+                f'🔗 <b>Link #{lk.id}</b> — <a href="{esc(lk.url)}"><b>{esc(truncate_plain(lk.title, 65))}</b></a>'
             )
     return f"{header}\n\n{_wrap_blockquote(entries)}"
 
