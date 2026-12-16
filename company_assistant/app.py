@@ -18,6 +18,7 @@ from telegram.ext import (
     ContextTypes,
     Defaults,
     MessageHandler,
+    TypeHandler,
     filters,
 )
 from telegram.request import BaseRequest, HTTPXRequest
@@ -274,6 +275,40 @@ async def _post_shutdown(app: Application) -> None:
     logger.info("Graceful shutdown complete: SQLite WAL checkpointed and closed.")
 
 
+async def _log_update_metadata(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Log minimal non-content metadata for incoming updates to aid diagnostics safely."""
+    msg = update.effective_message
+    chat = update.effective_chat
+    user = update.effective_user
+    if update.callback_query is not None:
+        logger.info(
+            "Update update_id=%s kind=callback chat_id=%s chat_type=%s user_id=%s",
+            update.update_id,
+            chat.id if chat else None,
+            chat.type if chat else None,
+            user.id if user else None,
+        )
+        return
+    if msg is not None and (
+        (msg.entities and msg.entities[0].type == "bot_command") or (msg.text or "").startswith("/")
+    ):
+        ent0 = msg.entities[0].type if msg.entities else None
+        logger.info(
+            "Update update_id=%s kind=command chat_id=%s chat_type=%s user_id=%s is_bot=%s "
+            "has_sender_chat=%s is_topic=%s thread_id=%s ent0=%s edited=%s",
+            update.update_id,
+            chat.id if chat else None,
+            chat.type if chat else None,
+            user.id if user else None,
+            user.is_bot if user else None,
+            msg.sender_chat is not None,
+            bool(msg.is_topic_message),
+            msg.message_thread_id,
+            ent0,
+            update.edited_message is not None,
+        )
+
+
 async def _error_handler(update: object, context: ContextTypes.DEFAULT_TYPE) -> None:
     services: AppServices | None = context.application.bot_data.get("services")
     token = services.settings.bot_token if services else None
@@ -333,6 +368,8 @@ def build_application(
     app = builder.build()
     app.bot_data["services"] = create_services(settings, db=db, clock=clock)
     app.bot_data["start_worker"] = start_worker
+
+    app.add_handler(TypeHandler(Update, _log_update_metadata), group=-1)
 
     for name, handler_fn in _COMMAND_HANDLERS.items():
         app.add_handler(CommandHandler(name, handler_fn))

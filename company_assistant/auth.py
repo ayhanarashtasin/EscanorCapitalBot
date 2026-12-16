@@ -80,7 +80,7 @@ def authorize_update(
         msg = update.effective_message
         if msg.sender_chat is not None:
             return None, "anonymous"
-        thread_id = msg.message_thread_id
+        thread_id = msg.message_thread_id if msg.is_topic_message else None
         user = msg.from_user
     else:
         return None, "unsupported_update"

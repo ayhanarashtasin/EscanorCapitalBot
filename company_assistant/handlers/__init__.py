@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 
 from telegram import LinkPreviewOptions, Message, Update
@@ -25,6 +26,8 @@ from company_assistant.services import (
 )
 from company_assistant.services.tasks import MemberStatusFetcher, ValidationError
 from company_assistant.time_utils import Clock, to_epoch
+
+logger = logging.getLogger(__name__)
 
 USER_WRITE_LIMIT_PER_MIN = 20
 GROUP_WRITE_LIMIT_PER_MIN = 60
@@ -63,9 +66,18 @@ async def reply_html(
         "reply_markup": reply_markup,
         "link_preview_options": LinkPreviewOptions(is_disabled=True),
     }
-    if message.message_thread_id is not None:
+    # In Telegram Forum supergroups, only non-General topics set is_topic_message=True.
+    # Passing message_thread_id in #General can trigger BadRequest: message thread not found.
+    if message.is_topic_message and message.message_thread_id is not None:
         kwargs["message_thread_id"] = message.message_thread_id
-    return await message.reply_text(text, **kwargs)  # type: ignore[arg-type]
+    sent = await message.reply_text(text, **kwargs)  # type: ignore[arg-type]
+    logger.info(
+        "Sent reply chat_id=%s msg_id=%s thread_id=%s",
+        message.chat_id,
+        sent.message_id,
+        kwargs.get("message_thread_id"),
+    )
+    return sent
 
 
 def extract_command_args(message: Message) -> str:
@@ -116,6 +128,17 @@ async def guard_command(
     msg = update.effective_message
 
     if actor is None:
+        chat = update.effective_chat
+        user = update.effective_user
+        logger.warning(
+            "Denied command update_id=%s chat_id=%s chat_type=%s user_id=%s is_bot=%s reason=%s",
+            update.update_id,
+            chat.id if chat else None,
+            chat.type if chat else None,
+            user.id if user else None,
+            user.is_bot if user else None,
+            denial,
+        )
         if denial == "private_chat" and allow_private_notice and msg is not None:
             await reply_html(
                 msg,
