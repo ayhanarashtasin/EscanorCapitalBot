@@ -33,7 +33,6 @@ RUN sed -i 's/\r$//' /usr/local/bin/entrypoint.sh \
     && chmod 755 /usr/local/bin/entrypoint.sh \
     && chown -R botuser:botuser /app
 
-VOLUME ["/data"]
 STOPSIGNAL SIGTERM
 
 ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
