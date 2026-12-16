@@ -489,7 +489,7 @@ def format_links_list(page_result: LinkPageResult) -> str:
         title = truncate_plain(lk.title, 56)
         entries.append(f'<b>{num}.</b> <a href="{esc(lk.url)}"><b>{esc(title)}</b></a>')
 
-    footer = "<i>Tap a name or button to open · /removelink &lt;n&gt;</i>"
+    footer = "<i>Tap a link to open · /removelink &lt;n&gt;</i>"
     return f"{header}\n\n{_wrap_blockquote(entries)}\n\n{footer}"
 
 
@@ -497,24 +497,10 @@ def links_list_keyboard(
     page_result: LinkPageResult,
     actor_user_id: int,
 ) -> InlineKeyboardMarkup | None:
-    rows: list[list[InlineKeyboardButton]] = []
-    pair: list[InlineKeyboardButton] = []
-    for offset_idx, lk in enumerate(page_result.items):
-        num = page_result.start_number + offset_idx
-        btn_title = truncate_plain(f"{num}. {lk.title}", 24)
-        pair.append(InlineKeyboardButton(btn_title, url=lk.url))
-        if len(pair) == 2:
-            rows.append(pair)
-            pair = []
-    if pair:
-        rows.append(pair)
-
     nav = _pagination_row(
         "pg:links", page_result.page, page_result.total_pages, f":{actor_user_id}"
     )
-    if nav:
-        rows.append(nav)
-    return InlineKeyboardMarkup(rows) if rows else None
+    return InlineKeyboardMarkup([nav]) if nav else None
 
 
 def format_search_results(page_result: SearchPageResult, settings: Settings, now_ts: int) -> str:

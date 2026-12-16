@@ -269,3 +269,8 @@ async def test_native_ui_styles_copy_buttons_and_expandable_blocks(harness: BotH
     assert link_kb[0][0]["style"] == "primary"
     assert link_kb[0][1]["copy_text"] == {"text": "https://portal.example.com"}
     assert link_kb[1][0]["style"] == "danger"
+
+    # /links single page renders clean text links without URL buttons underneath
+    await harness.send_command("/links", user_id=ALICE_ID)
+    links_msg = harness.request.last_message()
+    assert "reply_markup" not in links_msg or links_msg["reply_markup"] is None
