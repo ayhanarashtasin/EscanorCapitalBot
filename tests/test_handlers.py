@@ -497,6 +497,38 @@ async def test_todo_archive_sequential_addlink_removelink_and_code_entity(
     assert "Completed " in arch_text and "/reopen" in arch_text
     assert "reply_markup" not in arch_msg or arch_msg["reply_markup"] is None
 
+    # /cleartasks enforces per-task permissions, moves cleared tasks to /archive, and cancels reminders
+    await harness.send_command("/cleartasks", user_id=BOB_ID, first_name="Bob", username="bob")
+    assert (
+        "creator, assignee, or a configured admin" in harness.request.last_message()["text"].lower()
+    )
+
+    await harness.send_command(
+        "/todo Alice own task", user_id=ALICE_ID, first_name="Alice", username="alice"
+    )
+    await harness.send_command(
+        "/cleartasks", user_id=ALICE_ID, first_name="Alice", username="alice"
+    )
+    alice_clear = harness.request.last_message()["text"]
+    assert "Cleared 1 task → /archive" in alice_clear
+    assert "Alice own task" in alice_clear and "2 tasks skipped" in alice_clear
+
+    # Boss clears all remaining active tasks (including cancelling a pending task reminder)
+    await harness.send_command("/remind 1 in 2h", user_id=BOSS_ID)
+    await harness.send_command("/cleartasks", user_id=BOSS_ID)
+    boss_clear = harness.request.last_message()["text"]
+    assert "Cleared 2 tasks → /archive" in boss_clear
+    assert "1 pending reminder canceled" in boss_clear
+    assert (
+        await harness.services.task_service.list_board(ALLOWED_CHAT_ID, pending_only=True)
+    ).total == 0
+    await harness.send_command("/archive", user_id=BOSS_ID)
+    arch_after = harness.request.last_message()["text"]
+    assert "Second active task" in arch_after and "Third task appends" in arch_after
+    assert "Alice own task" in arch_after
+    await harness.send_command("/cleartasks", user_id=BOSS_ID)
+    assert "No active tasks to clear" in harness.request.last_message()["text"]
+
     # 2. /addlink appends to bottom in numbered sequence 1, 2, 3
     await harness.send_command("/addlink First https://first.example.com", user_id=BOSS_ID)
     assert "Link #1 saved" in harness.request.last_message()["text"]

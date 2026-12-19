@@ -48,6 +48,7 @@ from company_assistant.handlers.search import cmd_search
 from company_assistant.handlers.tasks import (
     cmd_archive,
     cmd_assign,
+    cmd_cleartasks,
     cmd_deadline,
     cmd_delete,
     cmd_done,
@@ -83,6 +84,7 @@ _COMMAND_HANDLERS = {
     "task": cmd_task,
     "tasks": cmd_tasks,
     "removetask": cmd_removetask,
+    "cleartasks": cmd_cleartasks,
     "archive": cmd_archive,
     "assign": cmd_assign,
     "mytasks": cmd_mytasks,

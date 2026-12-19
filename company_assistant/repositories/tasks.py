@@ -375,6 +375,66 @@ class TaskRepository:
             )
             return _row_to_task(await updated.fetchone()), True, canceled_reminders
 
+    async def complete_tasks(
+        self,
+        *,
+        chat_id: int,
+        task_ids: list[int],
+        actor_user_id: int,
+        now_ts: int,
+    ) -> tuple[list[Task], int]:
+        """Atomically move the given active tasks to DONE (archive) and cancel their reminders."""
+        if not task_ids:
+            return [], 0
+        placeholders = ",".join("?" for _ in task_ids)
+        async with self._db.transaction() as conn:
+            cur = await conn.execute(
+                f"""
+                SELECT * FROM tasks
+                WHERE chat_id = ? AND id IN ({placeholders})
+                  AND deleted_at_utc IS NULL AND status IN ('OPEN', 'IN_PROGRESS')
+                ORDER BY id ASC
+                """,
+                [chat_id, *task_ids],
+            )
+            to_clear = [_row_to_task(r) for r in await cur.fetchall()]
+            if not to_clear:
+                return [], 0
+
+            clear_ids = [t.id for t in to_clear]
+            clear_ph = ",".join("?" for _ in clear_ids)
+            await conn.execute(
+                f"""
+                UPDATE tasks
+                SET status = 'DONE', completed_at_utc = ?, completed_by = ?,
+                    updated_at_utc = ?, version = version + 1
+                WHERE chat_id = ? AND id IN ({clear_ph})
+                  AND deleted_at_utc IS NULL AND status IN ('OPEN', 'IN_PROGRESS')
+                """,
+                [now_ts, actor_user_id, now_ts, chat_id, *clear_ids],
+            )
+            rem_cur = await conn.execute(
+                f"""
+                UPDATE reminders
+                SET status = 'CANCELED', claim_expires_at_utc = NULL
+                WHERE chat_id = ? AND task_id IN ({clear_ph})
+                  AND status IN ('PENDING', 'SENDING')
+                """,
+                [chat_id, *clear_ids],
+            )
+            for tid in clear_ids:
+                await self._db.record_audit(
+                    conn,
+                    chat_id=chat_id,
+                    actor_user_id=actor_user_id,
+                    action="task_completed",
+                    object_type="task",
+                    object_id=tid,
+                    metadata='{"bulk":"cleartasks"}',
+                    occurred_at_utc=now_ts,
+                )
+            return to_clear, rem_cur.rowcount
+
     async def set_deadline(
         self,
         *,

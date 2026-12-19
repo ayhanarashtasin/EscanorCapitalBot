@@ -48,6 +48,13 @@ COMMAND_REGISTRY: tuple[CommandSpec, ...] = (
         mandatory=False,
     ),
     CommandSpec(
+        "cleartasks",
+        "Clear active tasks and move them to /archive",
+        "/cleartasks",
+        "Tasks",
+        mandatory=False,
+    ),
+    CommandSpec(
         "archive",
         "Show completed (archived) tasks",
         "/archive [page]",

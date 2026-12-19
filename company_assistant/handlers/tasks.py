@@ -23,6 +23,7 @@ from company_assistant.ui import (
     format_task_list,
     task_list_keyboard,
     tg_time,
+    truncate_plain,
 )
 
 
@@ -118,6 +119,57 @@ async def cmd_removetask(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     await reply_html(
         msg,
         f"✅ <b>Removed task #{number}:</b> {esc(removed.title)}{rem_note}\n{shift_note}",
+    )
+
+
+async def cmd_cleartasks(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Move all active tasks the actor may complete into /archive."""
+    actor = await guard_command(update, context, is_write=True)
+    if actor is None or update.effective_message is None:
+        return
+    msg = update.effective_message
+    services = get_services(context)
+    try:
+        cleared, canceled, skipped = await services.task_service.clear_active_tasks(actor)
+    except TaskError as exc:
+        await reply_html(msg, f"⚠️ {esc(str(exc))}")
+        return
+
+    if not cleared:
+        await reply_html(
+            msg, "<b>Active Tasks</b>\n\n<blockquote>No active tasks to clear.</blockquote>"
+        )
+        return
+
+    count = len(cleared)
+    word = "task" if count == 1 else "tasks"
+    rem_note = (
+        f" ({canceled} pending reminder{'s' if canceled != 1 else ''} canceled)" if canceled else ""
+    )
+    items_html = "\n".join(f"• {esc(truncate_plain(t.title, 65))}" for t in cleared)
+    if len(items_html) > 3400:
+        # Keep Telegram's HTML payload safely bounded if many tasks are cleared at once.
+        lines: list[str] = []
+        used = 0
+        for t in cleared:
+            ln = f"• {esc(truncate_plain(t.title, 65))}"
+            if used + len(ln) + 1 > 3300:
+                lines.append("<i>… (more tasks archived)</i>")
+                break
+            lines.append(ln)
+            used += len(ln) + 1
+        items_html = "\n".join(lines)
+
+    footer_parts = ["Use /archive to view completed tasks (or /reopen &lt;id&gt; to restore)."]
+    if skipped:
+        footer_parts.append(
+            f"{skipped} task{'s' if skipped != 1 else ''} skipped (creator, assignee, or admin only)."
+        )
+    await reply_html(
+        msg,
+        f"✅ <b>Cleared {count} {word} → /archive</b>{rem_note}\n\n"
+        f"<blockquote>{items_html}</blockquote>\n\n"
+        f"<i>{' '.join(footer_parts)}</i>",
     )
 
 

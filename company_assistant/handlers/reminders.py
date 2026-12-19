@@ -115,10 +115,11 @@ async def cmd_remind(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
             await reply_html(msg, _COMBINED_USAGE_HTML)
             return
         try:
-            task_id = parse_positive_int(first, "Task ID")
+            task_num = parse_positive_int(first, "Task number")
+            target_task = await services.task_service.resolve_active_task(actor.chat_id, task_num)
             reminder, task, created = await services.reminder_service.schedule_reminder(
                 actor,
-                task_id,
+                target_task.id,
                 parts[1],
                 operation_key=f"upd:{update.update_id}",
             )
@@ -134,7 +135,7 @@ async def cmd_remind(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
         )
         text = (
             f"{heading}\n\n"
-            f"<blockquote>Task #{task.id}: <b>{esc(truncate_plain(task.title, 70))}</b>\n"
+            f"<blockquote>Task #{task_num}: <b>{esc(truncate_plain(task.title, 70))}</b>\n"
             f"When: {when_html}</blockquote>\n\n"
             f"<i>Cancel anytime with /cancelreminder {reminder.id}</i>"
         )
