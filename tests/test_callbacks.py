@@ -32,15 +32,9 @@ async def test_inline_buttons_lifecycle_and_forged_callbacks(harness: BotHarness
         "/task Review API contract", user_id=ALICE_ID, first_name="Alice", username="alice"
     )
 
-    # Verify card has real inline buttons
+    # Verify /task sends NO inline buttons (clean card, zero button noise)
     card_msg = harness.request.last_message()
-    markup = card_msg["reply_markup"]["inline_keyboard"]
-    all_cb = [btn["callback_data"] for row in markup for btn in row if "callback_data" in btn]
-    assert "t:s:1" in all_cb
-    assert "t:d:1" in all_cb
-    assert "t:a:1:1" in all_cb
-    assert "t:dl:1" in all_cb
-    assert "t:v:1" in all_cb
+    assert "reply_markup" not in card_msg or card_msg["reply_markup"] is None
 
     # Bob (unrelated) taps Start -> rejected and answered promptly, task unchanged
     await harness.press_button("t:s:1", user_id=BOB_ID, first_name="Bob", username="bob")
@@ -242,18 +236,17 @@ async def test_native_ui_styles_copy_buttons_and_expandable_blocks(harness: BotH
     await harness.send_command("/privacy", user_id=ALICE_ID)
     assert "<blockquote expandable>" in harness.request.last_message()["text"]
 
-    # Task with long description -> collapsed preview on creation, expandable quote on Details
+    # Task with long description -> clean card with NO buttons on /task; legacy t:v:1 edit still expands
     long_desc = "Detailed rollout checklist item " * 12
     await harness.send_command(f"/task Launch UI refresh\n{long_desc}", user_id=ALICE_ID)
     card_msg = harness.request.last_message()
-    kb = card_msg["reply_markup"]["inline_keyboard"]
-    styles_row0 = [btn.get("style") for btn in kb[0]]
-    assert styles_row0 == ["primary", "success"]
+    assert "reply_markup" not in card_msg or card_msg["reply_markup"] is None
 
     await harness.press_button("t:v:1", user_id=ALICE_ID)
     detail_edit = harness.request.last_edit()
     assert "<blockquote expandable>" in detail_edit["text"]
     detail_kb = detail_edit["reply_markup"]["inline_keyboard"]
+    assert [btn.get("style") for btn in detail_kb[0]] == ["primary", "success"]
     assert detail_kb[-1] == [{"text": "Delete task", "callback_data": "t:del:1", "style": "danger"}]
 
     # /delete confirmation puts danger Delete task above neutral Cancel

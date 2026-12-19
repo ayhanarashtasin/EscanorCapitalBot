@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from company_assistant.auth import (
     AuthorizedActor,
@@ -46,6 +46,7 @@ class PageResult:
     page: int
     total_pages: int
     members: dict[int, Member]
+    positions: dict[int, int] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)
@@ -215,13 +216,60 @@ class TaskService:
             if t.completed_by is not None:
                 user_ids.add(t.completed_by)
         member_map = await self._members.get_members_by_ids(chat_id, user_ids)
+        positions = {} if completed_only else await self._tasks.get_active_positions(chat_id)
         return PageResult(
             items=items,
             total=total,
             page=page,
             total_pages=total_pages,
             members=member_map,
+            positions=positions,
         )
+
+    async def get_task_position(self, chat_id: int, task_id: int) -> int | None:
+        return await self._tasks.get_active_position(chat_id, task_id)
+
+    async def resolve_active_task(self, chat_id: int, number: int) -> Task:
+        """Resolve an active task by its 1-based /tasks display number."""
+        if number < 1:
+            raise ValidationError("Task number must be 1 or greater.")
+        task = await self._tasks.get_by_position(chat_id, number)
+        if task is None:
+            total = await self._tasks.count_active(chat_id)
+            if total == 0:
+                raise NotFoundError("There are no active tasks.")
+            raise NotFoundError(
+                f"Task #{number} does not exist. There are currently {total} active task"
+                f"{'s' if total != 1 else ''} (use 1–{total})."
+            )
+        return task
+
+    async def remove_task_by_number(
+        self, actor: AuthorizedActor, number: int
+    ) -> tuple[Task, int, int]:
+        """Soft-delete the Nth active task (1-based) so remaining tasks shift up automatically.
+
+        Returns (removed_task, remaining_active_count, canceled_reminders_count).
+        """
+        task = await self.resolve_active_task(actor.chat_id, number)
+        async with self.get_task_lock(task.id):
+            fresh = await self._tasks.get_task(actor.chat_id, task.id)
+            if fresh is None or fresh.status == TaskStatus.DONE:
+                raise NotFoundError(f"Task #{number} was already removed or completed.")
+            if not can_manage_task(actor.user_id, fresh, self._settings):
+                raise AuthorizationError(
+                    f"Only the creator of task #{number} or a configured admin can remove it."
+                )
+            deleted, canceled = await self._tasks.soft_delete_task(
+                chat_id=actor.chat_id,
+                task_id=fresh.id,
+                actor_user_id=actor.user_id,
+                now_ts=self._now_ts(),
+            )
+            if not deleted:
+                raise NotFoundError(f"Task #{number} was already removed.")
+            remaining = await self._tasks.count_active(actor.chat_id)
+            return fresh, remaining, canceled
 
     async def resolve_member_by_token(
         self,

@@ -35,10 +35,17 @@ COMMAND_REGISTRY: tuple[CommandSpec, ...] = (
     ),
     CommandSpec(
         "tasks",
-        "List active tasks (completed move to /archive)",
+        "List active tasks in numbered sequence",
         "/tasks [page]",
         "Tasks",
         mandatory=True,
+    ),
+    CommandSpec(
+        "removetask",
+        "Remove an active task by number and shift the rest up",
+        "/removetask <number>",
+        "Tasks",
+        mandatory=False,
     ),
     CommandSpec(
         "archive",
@@ -64,7 +71,7 @@ COMMAND_REGISTRY: tuple[CommandSpec, ...] = (
     CommandSpec(
         "done",
         "Complete a task and move it to /archive",
-        "/done <id>",
+        "/done <number>",
         "Tasks",
         mandatory=True,
     ),

@@ -11,7 +11,7 @@ from company_assistant.handlers import get_services, guard_command, reply_html
 from company_assistant.services.privacy import build_privacy_summary
 from company_assistant.services.tasks import TaskError
 from company_assistant.time_utils import TimeParseError, to_epoch
-from company_assistant.ui import esc, format_task_card, task_card_keyboard, tg_time
+from company_assistant.ui import esc, format_task_card, tg_time
 
 logger = logging.getLogger(__name__)
 
@@ -106,13 +106,14 @@ async def handle_reply_prompt(update: Update, context: ContextTypes.DEFAULT_TYPE
         )
 
     details = await services.task_service.get_task_details(actor.chat_id, updated.id)
+    position = await services.task_service.get_task_position(actor.chat_id, updated.id)
+    display_num = position if position is not None else updated.id
     due_html = tg_time(updated.due_at_utc or now_ts, services.settings)
     overdue_note = " (⚠️ already overdue)" if is_past else ""
-    header = f"✅ <b>Task #{updated.id} deadline updated:</b> {due_html}{overdue_note}"
+    header = f"✅ <b>Task #{display_num} deadline updated:</b> {due_html}{overdue_note}"
     await reply_html(
         msg,
         format_task_card(details, services.settings, now_ts, header=header),
-        reply_markup=task_card_keyboard(updated),
     )
 
 

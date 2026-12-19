@@ -219,11 +219,11 @@ async def test_end_to_end_command_workflows_html_escaping_and_threads(harness: B
     )
     assert "cannot assign" in harness.request.last_message()["text"].lower()
 
-    # /mytasks for Alice returns Task #1
+    # /mytasks for Alice returns active task #1 in sequential link-style numbering
     await harness.send_command(
         "/mytasks", user_id=ALICE_ID, first_name="Alice <QA>", username="alice"
     )
-    assert "#1" in harness.request.last_message()["text"]
+    assert "<b>1.</b>" in harness.request.last_message()["text"]
 
     # 6. /deadline, /priority, /edit, /inprogress, /remind, /reminders, /cancelreminder, /done, /reopen
     await harness.send_command("/deadline 1 2026-12-20 18:00", user_id=BOSS_ID)
@@ -264,7 +264,8 @@ async def test_end_to_end_command_workflows_html_escaping_and_threads(harness: B
 
     await harness.send_command("/pending", user_id=BOSS_ID)
     pending_text = harness.request.last_message()["text"]
-    assert "#1" not in pending_text and "#2" in pending_text
+    assert "landing page v2" not in pending_text
+    assert "<b>1.</b> Client asked for logo update" in pending_text
 
     await harness.send_command("/reopen 1", user_id=BOSS_ID)
     assert (
@@ -462,10 +463,30 @@ async def test_todo_archive_sequential_addlink_removelink_and_code_entity(
     await harness.send_command("/done 1", user_id=BOSS_ID)
     assert "moved to /archive" in harness.request.last_message()["text"]
 
-    # /tasks shows only active Task #2, NOT archived Task #1
+    # /tasks shows Write release notes shifted up as 1. (without # or buttons), NOT archived Build referral page
     await harness.send_command("/tasks", user_id=BOSS_ID)
-    active_text = harness.request.last_message()["text"]
-    assert "#2" in active_text and "#1" not in active_text
+    active_msg = harness.request.last_message()
+    active_text = active_msg["text"]
+    assert "<b>1.</b> Write release notes" in active_text
+    assert "Build referral page" not in active_text
+    assert "#1" not in active_text and "#2" not in active_text
+    assert "reply_markup" not in active_msg or active_msg["reply_markup"] is None
+
+    # /removetask rejects unauthorized non-creator/non-admin, then removes & shifts up
+    await harness.send_command("/todo Second active task", user_id=BOSS_ID)
+    assert "Task #2 created" in harness.request.last_message()["text"]
+    await harness.send_command("/removetask 1", user_id=BOB_ID, first_name="Bob", username="bob")
+    assert "only the creator" in harness.request.last_message()["text"].lower()
+    await harness.send_command("/removetask 1", user_id=BOSS_ID)
+    rm_text = harness.request.last_message()["text"]
+    assert "Removed task #1" in rm_text and "Write release notes" in rm_text
+    assert "shifted up (1 left)" in rm_text
+    await harness.send_command("/tasks", user_id=BOSS_ID)
+    shifted_text = harness.request.last_message()["text"]
+    assert "<b>1.</b> Second active task" in shifted_text
+    assert "Write release notes" not in shifted_text
+    await harness.send_command("/todo Third task appends", user_id=BOSS_ID)
+    assert "Task #2 created" in harness.request.last_message()["text"]
 
     # /archive shows completed Task 1 without # prefix or buttons, NOT active Task #2
     await harness.send_command("/archive", user_id=BOSS_ID)

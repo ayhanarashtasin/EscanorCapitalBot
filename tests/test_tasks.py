@@ -185,9 +185,10 @@ async def test_past_deadline_flagged_and_board_ordering_and_pagination(services)
     ordered_ids = [t.id for t in p1.items] + [t.id for t in p2.items]
     assert ordered_ids == [t_high_past.id, t_high_late.id, t_norm_nodue.id, t_low.id, t_done.id]
 
-    # Pending excludes completed task
+    # Pending excludes completed task and uses sequential creation order (1, 2, 3...) like /links
     pend = await services.task_service.list_board(ALLOWED_CHAT_ID, pending_only=True)
-    assert [t.id for t in pend.items] == [t_high_past.id, t_high_late.id, t_norm_nodue.id, t_low.id]
+    assert [t.id for t in pend.items] == [t_low.id, t_high_late.id, t_high_past.id, t_norm_nodue.id]
+    assert [pend.positions[t.id] for t in pend.items] == [1, 2, 3, 4]
 
     # Page overflow clamps cleanly to last page
     overflow = await services.task_service.list_board(ALLOWED_CHAT_ID, page=99)

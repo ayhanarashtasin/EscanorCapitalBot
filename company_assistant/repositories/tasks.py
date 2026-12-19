@@ -162,6 +162,8 @@ class TaskRepository:
         order_by = (
             "COALESCE(completed_at_utc, updated_at_utc) DESC, id DESC"
             if completed_only
+            else "id ASC"
+            if pending_only
             else _BOARD_ORDER_BY
         )
         count_cur = await self._db.conn.execute(
@@ -173,6 +175,62 @@ class TaskRepository:
             [*params, limit, offset],
         )
         return [_row_to_task(r) for r in await cur.fetchall()], total
+
+    async def count_active(self, chat_id: int) -> int:
+        cur = await self._db.conn.execute(
+            """
+            SELECT COUNT(*) AS c FROM tasks
+            WHERE chat_id = ? AND deleted_at_utc IS NULL AND status IN ('OPEN', 'IN_PROGRESS')
+            """,
+            (chat_id,),
+        )
+        return int((await cur.fetchone())["c"])
+
+    async def get_active_position(self, chat_id: int, task_id: int) -> int | None:
+        """Return 1-based display sequence position of an active task (ORDER BY id ASC)."""
+        cur = await self._db.conn.execute(
+            """
+            SELECT COUNT(*) AS pos FROM tasks
+            WHERE chat_id = ? AND deleted_at_utc IS NULL
+              AND status IN ('OPEN', 'IN_PROGRESS') AND id <= ?
+              AND EXISTS (
+                  SELECT 1 FROM tasks
+                  WHERE chat_id = ? AND id = ? AND deleted_at_utc IS NULL
+                    AND status IN ('OPEN', 'IN_PROGRESS')
+              )
+            """,
+            (chat_id, task_id, chat_id, task_id),
+        )
+        pos = int((await cur.fetchone())["pos"])
+        return pos if pos > 0 else None
+
+    async def get_by_position(self, chat_id: int, position: int) -> Task | None:
+        """Fetch active task at 1-based sequence position (ORDER BY id ASC)."""
+        if position < 1:
+            return None
+        cur = await self._db.conn.execute(
+            """
+            SELECT * FROM tasks
+            WHERE chat_id = ? AND deleted_at_utc IS NULL AND status IN ('OPEN', 'IN_PROGRESS')
+            ORDER BY id ASC
+            LIMIT 1 OFFSET ?
+            """,
+            (chat_id, position - 1),
+        )
+        row = await cur.fetchone()
+        return _row_to_task(row) if row is not None else None
+
+    async def get_active_positions(self, chat_id: int) -> dict[int, int]:
+        """Map active task DB IDs to their 1-based display numbers (ORDER BY id ASC)."""
+        cur = await self._db.conn.execute(
+            """
+            SELECT id FROM tasks
+            WHERE chat_id = ? AND deleted_at_utc IS NULL AND status IN ('OPEN', 'IN_PROGRESS')
+            ORDER BY id ASC
+            """,
+            (chat_id,),
+        )
+        return {int(row["id"]): idx for idx, row in enumerate(await cur.fetchall(), start=1)}
 
     async def assign_task(
         self,

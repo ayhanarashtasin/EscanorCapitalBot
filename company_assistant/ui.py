@@ -391,14 +391,15 @@ def format_task_list(
         if not meta:
             meta.append(_STATUS_LABELS[task.status])
 
+        num = page_result.positions.get(task.id, task.id)
         entries.append(
-            f"{icon} <b>#{task.id}</b> {esc(short_title)}{prio}{overdue}\n    {' · '.join(meta)}"
+            f"{icon} <b>{num}.</b> {esc(short_title)}{prio}{overdue}\n    {' · '.join(meta)}"
         )
 
     footer = (
         "<i>Use /reopen &lt;id&gt; to restore a task to /tasks</i>"
         if is_archive
-        else "<i>Tap a task # below to open · /done &lt;id&gt; to archive</i>"
+        else "<i>/done &lt;n&gt; to archive · /removetask &lt;n&gt; to remove</i>"
     )
     return f"{header}\n\n{_wrap_blockquote(entries)}\n\n{footer}"
 
@@ -429,28 +430,13 @@ def task_list_keyboard(
     page_result: PageResult,
     actor_user_id: int,
 ) -> InlineKeyboardMarkup | None:
-    rows: list[list[InlineKeyboardButton]] = []
-    if page_result.items and kind != "archive":
-        detail_row: list[InlineKeyboardButton] = []
-        for task in page_result.items:
-            detail_row.append(
-                InlineKeyboardButton(f"#{task.id}", callback_data=cb_data(f"t:v:{task.id}"))
-            )
-            if len(detail_row) == 4:
-                rows.append(detail_row)
-                detail_row = []
-        if detail_row:
-            rows.append(detail_row)
-
     nav = _pagination_row(
         f"pg:{kind}",
         page_result.page,
         page_result.total_pages,
         f":{actor_user_id}",
     )
-    if nav:
-        rows.append(nav)
-    return InlineKeyboardMarkup(rows) if rows else None
+    return InlineKeyboardMarkup([nav]) if nav else None
 
 
 def assign_picker_keyboard(
