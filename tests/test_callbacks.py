@@ -268,10 +268,24 @@ async def test_native_ui_styles_copy_buttons_and_expandable_blocks(harness: BotH
     addlink_msg = harness.request.last_message()
     assert "reply_markup" not in addlink_msg or addlink_msg["reply_markup"] is None
 
-    # /links single page renders clean text links without URL buttons underneath
+    # /links renders ALL links in one message with short numbering and no Page/Next controls
+    for i in range(2, 7):
+        await harness.send_command(
+            f"/addlink Site {i} https://site{i}.example.com", user_id=ALICE_ID
+        )
     await harness.send_command("/links", user_id=ALICE_ID)
     links_msg = harness.request.last_message()
+    assert "6 saved" in links_msg["text"]
+    assert "Page " not in links_msg["text"]
+    for i in range(1, 7):
+        assert f"<b>{i}.</b>" in links_msg["text"]
     assert "reply_markup" not in links_msg or links_msg["reply_markup"] is None
+
+    # Stale pg:links callback from older chat history refreshes cleanly without pagination buttons
+    await harness.press_button(f"pg:links:2:{ALICE_ID}", user_id=ALICE_ID)
+    stale_edit = harness.request.last_edit()
+    assert "6 saved" in stale_edit["text"] and "Page " not in stale_edit["text"]
+    assert "reply_markup" not in stale_edit or stale_edit["reply_markup"] is None
 
     # /archive single page renders without # numbering and without task buttons
     await harness.send_command(

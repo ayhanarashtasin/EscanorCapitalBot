@@ -105,8 +105,8 @@ COMMAND_REGISTRY: tuple[CommandSpec, ...] = (
     ),
     CommandSpec(
         "links",
-        "List saved project links in numbered sequence",
-        "/links [page]",
+        "List all saved project links in numbered sequence",
+        "/links",
         "Links & Search",
         mandatory=True,
     ),

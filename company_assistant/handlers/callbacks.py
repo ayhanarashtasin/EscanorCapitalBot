@@ -32,7 +32,6 @@ from company_assistant.ui import (
     format_search_results,
     format_task_card,
     format_task_list,
-    links_list_keyboard,
     members_list_keyboard,
     reminders_list_keyboard,
     search_results_keyboard,
@@ -435,13 +434,9 @@ async def _handle_pagination_callback(
             reply_markup=task_list_keyboard("mytasks", res, actor.user_id),
         )
     elif kind == "links":
-        res = await services.link_service.list_links(actor.chat_id, page=page)
+        res = await services.link_service.list_links(actor.chat_id, all_items=True)
         await query.answer()
-        await _safe_edit(
-            query,
-            format_links_list(res),
-            reply_markup=links_list_keyboard(res, owner_id),
-        )
+        await _safe_edit(query, format_links_list(res))
     elif kind == "members":
         page_size = services.settings.page_size
         members, total = await services.members_repo.list_members(

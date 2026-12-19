@@ -500,12 +500,7 @@ def format_links_list(page_result: LinkPageResult) -> str:
             "or reply to any URL.</blockquote>"
         )
 
-    page_meta = (
-        f"{page_result.total} saved · Page {page_result.page}/{page_result.total_pages}"
-        if page_result.total_pages > 1
-        else f"{page_result.total} saved"
-    )
-    header = f"<b>Project Links</b>\n{page_meta}"
+    header = f"<b>Project Links</b>\n{page_result.total} saved"
 
     entries: list[str] = []
     for offset_idx, lk in enumerate(page_result.items):
@@ -515,16 +510,6 @@ def format_links_list(page_result: LinkPageResult) -> str:
 
     footer = "<i>Tap a link to open · /removelink &lt;n&gt;</i>"
     return f"{header}\n\n{_wrap_blockquote(entries)}\n\n{footer}"
-
-
-def links_list_keyboard(
-    page_result: LinkPageResult,
-    actor_user_id: int,
-) -> InlineKeyboardMarkup | None:
-    nav = _pagination_row(
-        "pg:links", page_result.page, page_result.total_pages, f":{actor_user_id}"
-    )
-    return InlineKeyboardMarkup([nav]) if nav else None
 
 
 def format_search_results(page_result: SearchPageResult, settings: Settings, now_ts: int) -> str:

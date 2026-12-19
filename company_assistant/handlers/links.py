@@ -15,14 +15,13 @@ from company_assistant.services.links import (
     extract_urls_from_text,
     parse_direct_link_args,
 )
-from company_assistant.services.tasks import TaskError, ValidationError
+from company_assistant.services.tasks import TaskError
 from company_assistant.ui import (
     confirm_delete_keyboard,
     esc,
     format_confirm_delete,
     format_link_saved,
     format_links_list,
-    links_list_keyboard,
 )
 
 
@@ -162,19 +161,8 @@ async def cmd_links(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         return
     msg = update.effective_message
     services = get_services(context)
-    raw_args = extract_command_args(msg)
-    try:
-        page = parse_positive_int(raw_args, "Page number") if raw_args else 1
-        result = await services.link_service.list_links(actor.chat_id, page=page)
-    except ValidationError as exc:
-        await reply_html(msg, f"⚠️ {esc(str(exc))}\nUsage: <code>/links [page]</code>")
-        return
-
-    await reply_html(
-        msg,
-        format_links_list(result),
-        reply_markup=links_list_keyboard(result, actor.user_id),
-    )
+    result = await services.link_service.list_links(actor.chat_id, all_items=True)
+    await reply_html(msg, format_links_list(result))
 
 
 async def cmd_unlink(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:

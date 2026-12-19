@@ -198,7 +198,23 @@ class LinkService:
             operation_key=operation_key,
         )
 
-    async def list_links(self, chat_id: int, *, page: int = 1) -> LinkPageResult:
+    async def list_links(
+        self,
+        chat_id: int,
+        *,
+        page: int = 1,
+        all_items: bool = False,
+    ) -> LinkPageResult:
+        if all_items:
+            # ponytail: single-message /links caps query at 500 rows (Telegram's ~4KB text limit truncates earlier).
+            items, total = await self._links.list_links(chat_id, limit=500, offset=0)
+            return LinkPageResult(
+                items=items,
+                total=total,
+                page=1,
+                total_pages=1,
+                start_number=1,
+            )
         if page < 1:
             raise ValidationError("Page number must be a positive integer (1 or greater).")
         page_size = self._settings.page_size
