@@ -22,7 +22,6 @@ from company_assistant.ui import (
     format_confirm_delete,
     format_link_saved,
     format_links_list,
-    link_saved_keyboard,
     links_list_keyboard,
 )
 
@@ -123,7 +122,6 @@ async def cmd_link(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     await reply_html(
         msg,
         format_link_saved(link, created=created, position=position),
-        reply_markup=link_saved_keyboard(link, position=position),
     )
 
 

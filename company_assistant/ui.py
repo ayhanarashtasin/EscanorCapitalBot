@@ -25,7 +25,6 @@ if TYPE_CHECKING:
 
 MAX_MESSAGE_LEN = 3900
 MAX_CALLBACK_BYTES = 64
-MAX_COPY_TEXT_LEN = 256
 
 _STATUS_LABELS = {
     TaskStatus.OPEN: "Open",
@@ -489,25 +488,6 @@ def format_link_saved(link: Link, *, created: bool, position: int | None = None)
     return (
         f"{heading}\n\n{_wrap_blockquote(body)}\n\n"
         "<i>Visible to this group · /links to view all</i>"
-    )
-
-
-def link_saved_keyboard(link: Link, *, position: int | None = None) -> InlineKeyboardMarkup:
-    num = position if position is not None else link.id
-    primary_row = [InlineKeyboardButton(f"Open #{num}", url=link.url, style="primary")]
-    if 1 <= len(link.url) <= MAX_COPY_TEXT_LEN:
-        primary_row.append(
-            InlineKeyboardButton("Copy URL", copy_text=CopyTextButton(text=link.url))
-        )
-    return InlineKeyboardMarkup(
-        [
-            primary_row,
-            [
-                InlineKeyboardButton(
-                    "Remove link", callback_data=cb_data(f"l:del:{link.id}"), style="danger"
-                )
-            ],
-        ]
     )
 
 

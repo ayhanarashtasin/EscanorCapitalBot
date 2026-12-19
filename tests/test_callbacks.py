@@ -263,12 +263,10 @@ async def test_native_ui_styles_copy_buttons_and_expandable_blocks(harness: BotH
     assert del_kb[1][0]["text"] == "Cancel"
     assert "style" not in del_kb[1][0]
 
-    # /addlink includes primary Open button, Copy URL button, and danger Remove link row
+    # /addlink renders clean saved message without Open, Copy URL, or Remove link buttons
     await harness.send_command("/addlink Portal https://portal.example.com", user_id=ALICE_ID)
-    link_kb = harness.request.last_message()["reply_markup"]["inline_keyboard"]
-    assert link_kb[0][0]["style"] == "primary"
-    assert link_kb[0][1]["copy_text"] == {"text": "https://portal.example.com"}
-    assert link_kb[1][0]["style"] == "danger"
+    addlink_msg = harness.request.last_message()
+    assert "reply_markup" not in addlink_msg or addlink_msg["reply_markup"] is None
 
     # /links single page renders clean text links without URL buttons underneath
     await harness.send_command("/links", user_id=ALICE_ID)
