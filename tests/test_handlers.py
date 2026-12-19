@@ -529,6 +529,29 @@ async def test_todo_archive_sequential_addlink_removelink_and_code_entity(
     await harness.send_command("/cleartasks", user_id=BOSS_ID)
     assert "No active tasks to clear" in harness.request.last_message()["text"]
 
+    # /task and /tasks display full title and full multi-line description without 65-char truncation
+    long_title = (
+        "make sure tasks are numbered similar to link. Add a /removetask command. "
+        "Remove the rest of the buttons from tasks. No need so much noise"
+    )
+    await harness.send_command(
+        "/task For your ArbitrageBot.\n"
+        "• Rename the ArbitrageBot to FundingRateArbitrageBot.\n"
+        "• It made almost 20$ so far. What is the size trade it opens on Escanor?",
+        user_id=BOSS_ID,
+    )
+    task_card_text = harness.request.last_message()["text"]
+    assert "Rename the ArbitrageBot to FundingRateArbitrageBot." in task_card_text
+    assert "What is the size trade it opens on Escanor?" in task_card_text
+
+    await harness.send_command(f"/task {long_title}", user_id=BOSS_ID)
+    await harness.send_command("/tasks", user_id=BOSS_ID)
+    full_list_text = harness.request.last_message()["text"]
+    assert "Rename the ArbitrageBot to FundingRateArbitrageBot." in full_list_text
+    assert "What is the size trade it opens on Escanor?" in full_list_text
+    assert long_title in full_list_text
+    assert "…" not in full_list_text
+
     # 2. /addlink appends to bottom in numbered sequence 1, 2, 3
     await harness.send_command("/addlink First https://first.example.com", user_id=BOSS_ID)
     assert "Link #1 saved" in harness.request.last_message()["text"]

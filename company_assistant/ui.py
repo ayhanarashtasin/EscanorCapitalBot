@@ -188,7 +188,7 @@ def format_task_card(
     now_ts: int,
     *,
     header: str | None = None,
-    include_description: bool = False,
+    include_description: bool = True,
 ) -> str:
     task = details.task
     status_label = _STATUS_LABELS[task.status]
@@ -337,10 +337,13 @@ def format_task_list(
     )
     header = f"<b>{esc(title)}</b>\n{page_meta}"
 
-    entries: list[str] = []
-    for task in page_result.items:
+    body_lines: list[str] = []
+    for idx, task in enumerate(page_result.items):
+        if idx > 0:
+            body_lines.append("")
         icon = _STATUS_ICONS[task.status]
-        short_title = truncate_plain(task.title, 65)
+        full_title = esc(task.title)
+        desc_lines = [f"<i>{esc(ln)}</i>" for ln in task.description.splitlines() if ln.strip()]
 
         if is_archive:
             if task.completed_at_utc is not None:
@@ -367,7 +370,9 @@ def format_task_list(
                 meta_line = f"Assigned to {who}"
             else:
                 meta_line = "Completed"
-            entries.append(f"{icon} <b>{task.id}.</b> {esc(short_title)}\n    {meta_line}")
+            body_lines.append(f"{icon} <b>{task.id}.</b> {full_title}")
+            body_lines.extend(desc_lines)
+            body_lines.append(f"    {meta_line}")
             continue
 
         prio = _PRIORITY_BADGES[task.priority]
@@ -392,16 +397,16 @@ def format_task_list(
             meta.append(_STATUS_LABELS[task.status])
 
         num = page_result.positions.get(task.id, task.id)
-        entries.append(
-            f"{icon} <b>{num}.</b> {esc(short_title)}{prio}{overdue}\n    {' · '.join(meta)}"
-        )
+        body_lines.append(f"{icon} <b>{num}.</b> {full_title}{prio}{overdue}")
+        body_lines.extend(desc_lines)
+        body_lines.append(f"    {' · '.join(meta)}")
 
     footer = (
         "<i>Use /reopen &lt;id&gt; to restore a task to /tasks</i>"
         if is_archive
         else "<i>/done &lt;n&gt; to archive · /removetask &lt;n&gt; to remove</i>"
     )
-    return f"{header}\n\n{_wrap_blockquote(entries)}\n\n{footer}"
+    return f"{header}\n\n{_wrap_blockquote(body_lines)}\n\n{footer}"
 
 
 def _pagination_row(
