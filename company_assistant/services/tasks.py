@@ -439,44 +439,25 @@ class TaskService:
             assert updated is not None
             return updated, changed, canceled
 
-    async def clear_active_tasks(self, actor: AuthorizedActor) -> tuple[list[Task], int, int]:
-        """Archive all active tasks the actor is authorized to complete.
+    async def clear_active_tasks(self, actor: AuthorizedActor) -> tuple[list[Task], int]:
+        """Archive all active tasks for any authorized member of the configured group.
 
-        Returns (cleared_tasks, canceled_reminders_count, skipped_unauthorized_count).
+        Returns (cleared_tasks, canceled_reminders_count).
         """
         active_ids = sorted((await self._tasks.get_active_positions(actor.chat_id)).keys())
         if not active_ids:
-            return [], 0, 0
+            return [], 0
 
         async with AsyncExitStack() as stack:
             for tid in active_ids:
                 await stack.enter_async_context(self.get_task_lock(tid))
 
-            allowed_ids: list[int] = []
-            skipped = 0
-            for tid in active_ids:
-                task = await self._tasks.get_task(actor.chat_id, tid)
-                if task is None or task.status == TaskStatus.DONE:
-                    continue
-                if can_change_task_status(actor.user_id, task, self._settings):
-                    allowed_ids.append(tid)
-                else:
-                    skipped += 1
-
-            if not allowed_ids:
-                if skipped:
-                    raise AuthorizationError(
-                        "Only a task's creator, assignee, or a configured admin can clear those tasks."
-                    )
-                return [], 0, 0
-
-            cleared, canceled = await self._tasks.complete_tasks(
+            return await self._tasks.complete_tasks(
                 chat_id=actor.chat_id,
-                task_ids=allowed_ids,
+                task_ids=active_ids,
                 actor_user_id=actor.user_id,
                 now_ts=self._now_ts(),
             )
-            return cleared, canceled, skipped
 
     async def reopen_task(self, actor: AuthorizedActor, task_id: int) -> tuple[Task, bool]:
         async with self.get_task_lock(task_id):

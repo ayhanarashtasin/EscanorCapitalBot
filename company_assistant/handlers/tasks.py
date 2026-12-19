@@ -123,17 +123,13 @@ async def cmd_removetask(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
 
 
 async def cmd_cleartasks(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    """Move all active tasks the actor may complete into /archive."""
+    """Move all active tasks in the configured group into /archive."""
     actor = await guard_command(update, context, is_write=True)
     if actor is None or update.effective_message is None:
         return
     msg = update.effective_message
     services = get_services(context)
-    try:
-        cleared, canceled, skipped = await services.task_service.clear_active_tasks(actor)
-    except TaskError as exc:
-        await reply_html(msg, f"⚠️ {esc(str(exc))}")
-        return
+    cleared, canceled = await services.task_service.clear_active_tasks(actor)
 
     if not cleared:
         await reply_html(
@@ -160,16 +156,11 @@ async def cmd_cleartasks(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
             used += len(ln) + 1
         items_html = "\n".join(lines)
 
-    footer_parts = ["Use /archive to view completed tasks (or /reopen &lt;id&gt; to restore)."]
-    if skipped:
-        footer_parts.append(
-            f"{skipped} task{'s' if skipped != 1 else ''} skipped (creator, assignee, or admin only)."
-        )
     await reply_html(
         msg,
         f"✅ <b>Cleared {count} {word} → /archive</b>{rem_note}\n\n"
         f"<blockquote>{items_html}</blockquote>\n\n"
-        f"<i>{' '.join(footer_parts)}</i>",
+        "<i>Use /archive to view completed tasks (or /reopen &lt;id&gt; to restore).</i>",
     )
 
 
